@@ -1,0 +1,5 @@
+{
+  "extends": "./temp/tsconfig.cocos.json",
+  "compilerOptions": { "strict": true, "target": "ES2020", "skipLibCheck": true },
+  "include": ["assets/scripts/**/*.ts"]
+}

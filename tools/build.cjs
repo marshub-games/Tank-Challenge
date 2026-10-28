@@ -1,0 +1,11 @@
+const fs=require('node:fs'),path=require('node:path'),{spawn,spawnSync}=require('node:child_process');
+const root=path.resolve(__dirname,'..');
+const platform=process.argv[2]==='web'?'web':'minigame';
+const executable=process.env.COCOS_CREATOR||'C:/ProgramData/cocos/editors/Creator/3.8.8/CocosCreator.exe';
+if(!fs.existsSync(executable))throw new Error('Set COCOS_CREATOR to the Cocos Creator 3.8.8 executable.');
+const configPath=path.join(__dirname,`build-${platform}.json`);
+const logDest=path.join(root,'temp',`build-${platform}.log`);fs.mkdirSync(path.dirname(logDest),{recursive:true});
+const env={...process.env};delete env.ELECTRON_RUN_AS_NODE;
+const child=spawn(executable,['--project',root,'--build',`configPath=${configPath};logDest=${logDest}`],{cwd:root,env,windowsHide:true,stdio:'inherit'});
+child.on('error',error=>{console.error(error.message);process.exitCode=1;});
+child.on('exit',code=>{if(code===36){console.log('Cocos build succeeded.');const check=spawnSync(process.execPath,[path.join(__dirname,'check-built.cjs'),path.join(root,'build',platform==='web'?'web-mobile':'tiktok-base')],{stdio:'inherit',windowsHide:true});process.exitCode=check.status??1;}else{console.error(`Cocos build did not succeed (exit ${code}). Log: ${logDest}`);console.error('Open the project in Creator 3.8.8 and build with the matching tools/build-*.json configuration.');process.exitCode=1;}});

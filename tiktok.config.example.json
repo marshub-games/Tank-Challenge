@@ -1,0 +1,7 @@
+{
+  "appId": "",
+  "clientKey": "",
+  "projectName": "Iron Vector",
+  "source": "build/tiktok-base",
+  "output": "build/tiktok-mini-game"
+}

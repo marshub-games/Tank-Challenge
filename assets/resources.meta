@@ -1,0 +1,23 @@
+{
+  "ver": "1.2.0",
+  "importer": "directory",
+  "imported": true,
+  "uuid": "d85cf448-d129-463c-b479-e8fb0b617f67",
+  "files": [],
+  "subMetas": {},
+  "userData": {
+    "isBundle": true,
+    "bundleName": "resources",
+    "priority": 8,
+    "compressionType": {
+      "wechatgame": "subpackage",
+      "bytedance-mini-game": "subpackage"
+    },
+    "isRemoteBundle": {},
+    "isSubpackage": {
+      "wechatgame": true,
+      "bytedance-mini-game": true
+    },
+    "bundleConfigID": "default"
+  }
+}

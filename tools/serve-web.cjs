@@ -1,0 +1,5 @@
+const fs=require('node:fs'),path=require('node:path'),http=require('node:http');
+const root=path.resolve(__dirname,'../build/web-mobile');
+if(!fs.existsSync(path.join(root,'index.html')))throw new Error('Run npm run build:web first.');
+const types={'.html':'text/html; charset=utf-8','.js':'application/javascript; charset=utf-8','.json':'application/json','.css':'text/css','.png':'image/png','.jpg':'image/jpeg','.wav':'audio/wav','.mp3':'audio/mpeg','.wasm':'application/wasm'};
+http.createServer((req,res)=>{try{const url=new URL(req.url,'http://localhost');const filename=path.resolve(root,'.'+decodeURIComponent(url.pathname==='/'?'/index.html':url.pathname));if(!filename.startsWith(root+path.sep))throw Error('Invalid path');const stat=fs.statSync(filename);res.setHeader('Content-Type',types[path.extname(filename)]||'application/octet-stream');res.setHeader('Cache-Control','no-store');res.setHeader('Content-Length',stat.size);fs.createReadStream(filename).pipe(res);}catch(error){res.statusCode=404;res.end('Not found');}}).listen(Number(process.env.PORT)||7457,'127.0.0.1',()=>console.log('Cocos web build: http://127.0.0.1:'+(Number(process.env.PORT)||7457)));

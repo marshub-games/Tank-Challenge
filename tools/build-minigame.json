@@ -1,0 +1,37 @@
+{
+  "platform": "bytedance-mini-game",
+  "buildPath": "project://build",
+  "debug": false,
+  "sourceMaps": false,
+  "startScene": "b3d1e4a6-7098-49bf-b987-99d8c70745e1",
+  "scenes": [
+    {
+      "url": "db://assets/scenes/Main.scene",
+      "uuid": "b3d1e4a6-7098-49bf-b987-99d8c70745e1"
+    }
+  ],
+  "orientation": "landscape",
+  "packages": {
+    "bytedance-mini-game": {
+      "orientation": "landscape",
+      "appid": "",
+      "remoteServerAddress": "",
+      "startSceneAssetBundle": true
+    }
+  },
+  "mainBundleCompressionType": "merge_all_json",
+  "taskName": "tiktok-base",
+  "includeModules": [
+    "base",
+    "2d",
+    "graphics",
+    "ui",
+    "audio",
+    "gfx-webgl",
+    "gfx-webgl2",
+    "legacy-pipeline",
+    "mask"
+  ],
+  "outputName": "tiktok-base",
+  "startSceneAssetBundle": false
+}

@@ -1,0 +1,22 @@
+{
+  "name": "tank-cocos",
+  "version": "1.0.0",
+  "private": true,
+  "uuid": "d86f5dae-ec03-4fe4-8fb7-6e3babfe4bc7",
+  "creator": {
+    "version": "3.8.8"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit",
+    "test": "node tools/test.cjs",
+    "build:web": "node tools/build.cjs web",
+    "build:base": "node tools/build.cjs minigame",
+    "export:tiktok": "node tools/export-tiktok.cjs",
+    "verify:tiktok": "node tools/verify-tiktok.cjs",
+    "preview:web": "node tools/serve-web.cjs",
+    "check:built": "node tools/check-built.cjs"
+  },
+  "devDependencies": {
+    "typescript": "~5.7.2"
+  }
+}
