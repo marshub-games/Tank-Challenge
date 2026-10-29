@@ -1,4 +1,4 @@
-import { _decorator, Component, Node, Graphics, UITransform, Label, LabelOutline, view, ResolutionPolicy, input, Input, EventTouch, EventMouse, EventKeyboard, KeyCode, Vec3, game, Game, sys, UIOpacity, Mask, macro } from 'cc';
+import { _decorator, Component, Node, Graphics, UITransform, Label, LabelOutline, view, ResolutionPolicy, input, Input, EventTouch, EventMouse, EventKeyboard, KeyCode, Vec3, game, Game, sys, UIOpacity, Mask, macro, resources, Sprite, SpriteFrame } from 'cc';
 import { GAME_WIDTH, GAME_HEIGHT, MAP_WIDTH, MAP_HEIGHT } from './config';
 import { Battle, Settlement } from './core/Battle';
 import { Tank } from './core/Tank';
@@ -12,7 +12,7 @@ import { TouchRouter, Target, Point } from './ui/TouchRouter';
 import { node, text, panel, rect, circle, line, ring, drawTank, color } from './ui/Draw';
 import { installStorage, storage } from './platform/Storage';
 import { RevisitRewards } from './platform/Revisit';
-import { miniGame, safeInsets, launchLevel } from './platform/Platform';
+import { miniGame, safeInsets, launchLevel, portraitSafeInsetsOnLandscape } from './platform/Platform';
 import { AudioDirector } from './platform/Audio';
 const { ccclass } = _decorator;
 type Page = 'menu' | 'levels' | 'garage' | 'battle';
@@ -23,9 +23,11 @@ export class GameApp extends Component {
         // first browser frame is portrait. Reflow once after that first layout.
         this.scheduleOnce(this.onResize, 0.05);
     }
+    private menuBackground?: SpriteFrame;
     private root!: Node;
     private content!: Node;
     private world?: Node;
+    private battleViewport?: Node;
     private hud?: Node;
     private overlay?: Node;
     private terrain?: Graphics;
@@ -53,8 +55,8 @@ export class GameApp extends Component {
     private resultShown = false;
     private lastEffect = 0;
     private terrainSignature = '';
-    private w = 1152;
-    private h = 648;
+    private w = 648;
+    private h = 1152;
     private inset = { left: 20, right: 20, top: 8, bottom: 14 };
     private camera = new Vec();
     private levelOffset = 0;
@@ -63,6 +65,7 @@ export class GameApp extends Component {
     private levelPointer?: { id: number; startY: number; startOffset: number; moved: boolean };
     private levelCards: Array<{ node: Node; target: Target; row: number }> = [];
     private levelScrollbar?: Graphics;
+    private levelListHeight = 700;
     private garageSlot: EquipmentSlot = 'turret';
     private garagePage = 0;
     private garagePreview?: Loadout;
@@ -85,6 +88,12 @@ export class GameApp extends Component {
         });
         this.root = node(this.node, 'IronVectorRoot');
         this.content = node(this.root, 'Content');
+        resources.load('images/menu-portrait-flat/spriteFrame', SpriteFrame, (err, frame) => {
+            if (err || !frame || !this.isValid) return;
+            this.menuBackground = frame;
+            const sprite = this.content.getChildByName('MainMenu')?.getChildByName('MenuArtwork')?.getComponent(Sprite);
+            if (sprite) { sprite.spriteFrame = frame; sprite.sizeMode = Sprite.SizeMode.CUSTOM; }
+        });
         input.on(Input.EventType.TOUCH_START, this.touchStart, this);
         input.on(Input.EventType.TOUCH_MOVE, this.touchMove, this);
         input.on(Input.EventType.TOUCH_END, this.touchEnd, this);
@@ -133,26 +142,28 @@ export class GameApp extends Component {
     }
     private resize(): void {
         const frame = view.getFrameSize();
-        // TikTok normally supplies a landscape canvas from game.json. If the
-        // host still provides a portrait canvas, rotate the scene and let Cocos
-        // transform input through the same root node.
-        this.rotatedCanvas = frame.height > frame.width;
-        if (this.rotatedCanvas)
-            view.setDesignResolutionSize(GAME_HEIGHT, GAME_WIDTH, ResolutionPolicy.FIXED_WIDTH);
-        else
-            view.setDesignResolutionSize(GAME_WIDTH, GAME_HEIGHT, ResolutionPolicy.FIXED_HEIGHT);
+        // The platform receives portrait orientation in game.json. If it still
+        // presents a landscape canvas, rotate the complete scene as a fallback.
+        this.rotatedCanvas = frame.width > frame.height;
+        const aspect = this.rotatedCanvas ? frame.width / Math.max(1, frame.height) : frame.height / Math.max(1, frame.width);
+        // On short or tablet screens, keep all portrait controls visible.
+        const policy = aspect < GAME_HEIGHT / GAME_WIDTH ? ResolutionPolicy.SHOW_ALL : this.rotatedCanvas ? ResolutionPolicy.FIXED_HEIGHT : ResolutionPolicy.FIXED_WIDTH;
+        if (this.rotatedCanvas) view.setDesignResolutionSize(GAME_HEIGHT, GAME_WIDTH, policy);
+        else view.setDesignResolutionSize(GAME_WIDTH, GAME_HEIGHT, policy);
         const size = view.getVisibleSize();
         this.w = this.rotatedCanvas ? size.height : size.width;
         this.h = this.rotatedCanvas ? size.width : size.height;
-        this.inset = safeInsets(this.w, this.h, this.rotatedCanvas);
+        this.inset = this.rotatedCanvas ? portraitSafeInsetsOnLandscape(this.w, this.h) : safeInsets(this.w, this.h);
         this.content.active = true;
-        this.root.angle = this.rotatedCanvas ? 90 : 0;
-        if (this.rotatedCanvas) this.root.setPosition(-this.h / 2, -this.w / 2);
+        this.root.angle = this.rotatedCanvas ? -90 : 0;
+        if (this.rotatedCanvas) this.root.setPosition(this.h / 2, this.w / 2);
         else this.root.setPosition(-this.w / 2, this.h / 2);
         this.root.getComponent(UITransform)!.setContentSize(this.w, this.h);
         this.resetInput();
         if (this.page === 'battle' && this.battle) {
+            this.layoutBattleViewport();
             this.createHud();
+            this.renderBattle();
             if (this.battle.result)
                 this.showResult(this.battle.result);
             else if (this.paused)
@@ -165,7 +176,7 @@ export class GameApp extends Component {
         else
             this.showMenu();
     }
-    private minimumTapSize(): number { const frame = view.getFrameSize(); return 44 * this.h / Math.max(1, this.rotatedCanvas ? frame.width : frame.height); }
+    private minimumTapSize(): number { const frame = view.getFrameSize(); return 44 * this.w / Math.max(1, this.rotatedCanvas ? frame.height : frame.width); }
     private point(event: EventTouch | EventMouse): Point { const p = event.getUILocation(); const local = this.root.getComponent(UITransform)!.convertToNodeSpaceAR(new Vec3(p.x, p.y, 0)); return { x: local.x, y: -local.y }; }
     private startPointer(id: number, p: Point): void {
         if (this.page === 'levels' && !this.levelPointer && this.inLevelViewport(p))
@@ -252,6 +263,7 @@ export class GameApp extends Component {
         this.paused = false;
         this.content.destroyAllChildren();
         this.world = undefined;
+        this.battleViewport = undefined;
         this.overlay = undefined;
         this.hud = undefined;
         this.controls = undefined;
@@ -278,64 +290,40 @@ export class GameApp extends Component {
     private commit(): void { this.router.setTargets(this.targets); }
     private title(name: string, subtitle: string): void { text(this.content, name, this.w / 2, 70, 40, 0xe7c477); text(this.content, subtitle, this.w / 2, 111, 15, 0x95b49b); }
     private showMenu(): void {
-        this.clear('menu');
-        this.battle = undefined;
-        this.audio.playMusic('music-menu');
-        // The Phaser menu background and tank are drawn in code, rather than
-        // using the unrelated bg.png from the original template.
-        const leftInset = Math.max(0, this.inset.left - 66);
-        const rightInset = Math.max(0, this.inset.right - 66);
-        const topInset = Math.max(0, this.inset.top - 52);
-        const bottomInset = Math.max(0, this.inset.bottom - 54);
-        const usableWidth = this.w - leftInset - rightInset;
-        const usableHeight = this.h - topInset - bottomInset;
-        const scale = Math.min(1, usableWidth / GAME_WIDTH, usableHeight / GAME_HEIGHT);
-        const menuWidth = usableWidth / scale;
-        const menuHeight = usableHeight / scale;
-        const menu = node(this.content, 'MainMenu', leftInset, topInset);
-        menu.setScale(scale, scale, 1);
-        this.drawMenuBackdrop(menu, menuWidth, menuHeight);
+        this.clear('menu'); this.battle = undefined; this.audio.playMusic('music-menu');
+        const p = node(this.content, 'MainMenu'), w = this.w, h = this.h, cx = w / 2;
+        const g = node(p, 'Backdrop').addComponent(Graphics);
+        rect(g, 0, 0, w, h, 0x101b15);
+        const artScale = Math.max(w / 648, h / 1152);
+        const artwork = node(p, 'MenuArtwork', cx, h / 2, 648 * artScale, 1152 * artScale);
+        const sprite = artwork.addComponent(Sprite);
+        sprite.sizeMode = Sprite.SizeMode.CUSTOM;
+        if (this.menuBackground) { sprite.spriteFrame = this.menuBackground; sprite.sizeMode = Sprite.SizeMode.CUSTOM; }
+        const details = node(p, 'MenuDetails').addComponent(Graphics);
+        rect(details, 0, 55, 10, 180, 0xd79b45); line(details, 30, h - 50, w - 30, h - 50, 0xd79b45, 2, 90);
+        const top = Math.max(this.inset.top + 42, 65), unlocked = getUnlockedLevel();
+        const title1 = text(p, 'IRON', cx, top + 70, 102, 0xd9dfcf, w - 80); title1.fontFamily = 'Impact'; title1.isBold = true;
+        const title2 = text(p, 'VECTOR', cx, top + 160, 102, 0xd99b44, w - 80); title2.fontFamily = 'Impact'; title2.isBold = true;
+        const tagline = text(p, 'TACTICAL ARMORED COMBAT', cx, top + 230, 18, 0x8fa596, w - 80); tagline.fontFamily = 'Consolas';
 
-        this.menuText(menu, 'IRON', 82, 165, 118, 0xd9dfcf, 510, 'Impact', true, true).node.setScale(1.06, 1, 1);
-        this.menuText(menu, 'VECTOR', 82, 266, 118, 0xd99b44, 510, 'Impact', true, true).node.setScale(1.06, 1, 1);
-        this.menuTrackedText(menu, 'TACTICAL ARMORED COMBAT // H5', 88, 330, 16, 0x8fa596, 4);
-        const unlocked = getUnlockedLevel();
-        const progress = UNLOCK_ALL_LEVELS
-            ? `ALL SECTORS UNLOCKED  ·  PROGRESS ${String(unlocked).padStart(2, '0')} / ${LEVELS.length}`
-            : `CAMPAIGN  ${String(unlocked).padStart(2, '0')} / ${LEVELS.length}  ·  PROGRESS SAVED`;
-        this.menuTrackedText(menu, progress, 90, 363, 12, 0xd99b44, 2);
-        this.menuTrackedText(menu, `GARAGE COIN  ${String(getGarageState().coins).padStart(5, '0')}`, 90, 391, 11, 0xb8c7ba, 2);
-        this.drawMenuTank(menu, menuWidth - 320, 260);
-
-        this.menuButton(menu, 'play', 'DEPLOY', 282, 463, 384, 74, 0xd99b44, 0xffd276, 0x111713, 28, scale, () => this.startBattle(unlocked));
-        this.menuButton(menu, 'campaign', 'LEVELS', 620, 463, 258, 74, 0x34483e, 0x87a08f, 0xd7dfd2, 22, scale, () => this.showLevels());
-        this.menuButton(menu, 'garage', 'GARAGE', 894, 463, 226, 74, 0x263c31, 0xd3a04d, 0xe0c27b, 20, scale, () => this.showGarage());
-        this.menuText(menu, 'LEFT STICK MOVE   ·   FIRE SHOOT   ·   Q SHIELD   ·   E CLOAK   ·   G GARAGE'.split('').join('\u200a'), 90, 538, 16, 0xc3cec0, 870, 'Arial');
-        const system = 'SYS.04  /  AI ONLINE';
-        this.menuTrackedText(menu, system, menuWidth - 76 - system.length * (12 * 0.55 + 2), menuHeight - 60, 12, 0xd99b44, 2);
-        const sidebar = this.revisit.supported('sidebar'), shortcut = this.revisit.supported('shortcut');
-        const entries = ([sidebar ? 'sidebar' : undefined, shortcut ? 'shortcut' : undefined].filter(Boolean)) as RevisitMission[];
+        const progress = UNLOCK_ALL_LEVELS ? `ALL SECTORS UNLOCKED  ·  ${String(unlocked).padStart(2, '0')} / ${LEVELS.length}` : `CAMPAIGN  ${String(unlocked).padStart(2, '0')} / ${LEVELS.length}`;
+        text(p, progress, cx, top + 530, 17, 0xd99b44, w - 70).fontFamily = 'Consolas';
+        text(p, `GARAGE COIN  ${String(getGarageState().coins).padStart(5, '0')}`, cx, top + 562, 16, 0xb8c7ba, w - 70).fontFamily = 'Consolas';
+        const btnW = Math.min(490, w - 72), base = Math.max(top + 620, h - this.inset.bottom - 360);
+        this.pageButton(p, 'play', 'DEPLOY', cx, base, btnW, 86, 0xd99b44, 0xffd276, 0x111713, 30, 1, () => this.startBattle(unlocked), 'Impact');
+        this.pageButton(p, 'campaign', 'LEVELS', cx, base + 102, btnW, 76, 0x34483e, 0x87a08f, 0xd7dfd2, 25, 1, () => this.showLevels(), 'Impact');
+        this.pageButton(p, 'garage', 'GARAGE', cx, base + 194, btnW, 76, 0x263c31, 0xd3a04d, 0xe0c27b, 25, 1, () => this.showGarage(), 'Impact');
+        const entries = (['sidebar','shortcut'] as RevisitMission[]).filter(m => this.revisit.supported(m));
         entries.forEach((mission, index) => {
-            const claimed = this.revisit.claimed(mission), x = menuWidth - 109 - index * 170;
-            const label = mission === 'sidebar' ? 'PROFILE REWARD' : 'ADD HOME';
-            const button = this.pageButton(menu, `revisit-${mission}`, label, x, 38, 160, 48, 0x1d3027, 0xd5a34f, 0xe4d5ad, 15, scale, () => {
-                this.revisitNotice = ''; this.revisitModal = mission; this.showMenu();
-            });
-            const hit = this.targets[this.targets.length - 1];
-            const minTap = this.minimumTapSize();
-            hit.width = Math.max(hit.width, minTap); hit.height = Math.max(hit.height, minTap);
-            if (!claimed) circle(button.getComponent(Graphics)!, 67, -15, 5, 0xe76a54);
+            const x = cx + (entries.length === 1 ? 0 : index ? 140 : -140), y = h - this.inset.bottom - 54;
+            const btn = this.pageButton(p, `revisit-${mission}`, mission === 'sidebar' ? 'PROFILE REWARD' : 'ADD HOME', x, y, 250, 64, 0x1d3027, 0xd5a34f, 0xe4d5ad, 17, 1, () => { this.revisitNotice = ''; this.revisitModal = mission; this.showMenu(); });
+            if (!this.revisit.claimed(mission)) circle(btn.getComponent(Graphics)!, 108, -20, 6, 0xe76a54);
         });
-        if (this.revisitNotice) text(menu, this.revisitNotice, menuWidth / 2, menuHeight - 26, 15, 0xe9c777, Math.min(800, menuWidth - 80));
-        if (!this.revisitModal && entries.some(m => !this.revisit.claimed(m)) && storage.getItem('iron-vector-revisit-guide-v1') !== '1') {
-            this.revisitModal = 'intro';
-            storage.setItem('iron-vector-revisit-guide-v1', '1');
-        }
-        if (this.revisitModal && entries.length) this.drawRevisitDialog(entries);
-        else if (!entries.length) this.revisitModal = undefined;
+        if (this.revisitNotice) text(p, this.revisitNotice, cx, h - this.inset.bottom - 100, 16, 0xe9c777, w - 60);
+        if (!this.revisitModal && entries.some(m => !this.revisit.claimed(m)) && storage.getItem('iron-vector-revisit-guide-v1') !== '1') { this.revisitModal = 'intro'; storage.setItem('iron-vector-revisit-guide-v1', '1'); }
+        if (this.revisitModal && entries.length) this.drawRevisitDialog(entries); else if (!entries.length) this.revisitModal = undefined;
         this.commit();
     }
-
     private queueRevisitRefresh(): void {
         if (this.revisitRefreshQueued) return;
         this.revisitRefreshQueued = true;
@@ -348,38 +336,30 @@ export class GameApp extends Component {
     }
     private drawRevisitDialog(available: RevisitMission[]): void {
         this.targets = [];
-        const backdrop = node(this.content, 'RevisitGuide');
-        rect(backdrop.addComponent(Graphics), 0, 0, this.w, this.h, 0x020604, 220);
-        const scale = Math.min(1, (this.w - this.inset.left - this.inset.right) / 680, (this.h - this.inset.top - this.inset.bottom) / 420);
-        const frame = node(backdrop, 'RevisitFrame', this.w / 2, this.h / 2);
-        frame.setScale(scale, scale, 1);
-        this.box(frame, 'GuideFrame', 0, 0, 660, 400, 0x101914, 0xd5a34f, 220);
-        const kind = this.revisitModal!;
-        const heading = kind === 'intro' ? 'REVISIT REWARDS' : kind === 'sidebar' ? 'PROFILE REWARD' : 'ADD TO HOME SCREEN';
-        const title = text(frame, heading, 0, -145, 35, 0xe0e7d9, 600); title.fontFamily = 'Impact';
+        const backdrop = node(this.content, 'RevisitGuide'); rect(backdrop.addComponent(Graphics), 0, 0, this.w, this.h, 0x020604, 220);
+        const scale = Math.min(1, (this.w - this.inset.left - this.inset.right - 20) / 580, (this.h - this.inset.top - this.inset.bottom - 20) / 620);
+        const frame = node(backdrop, 'RevisitFrame', this.w / 2, this.h / 2); frame.setScale(scale, scale, 1);
+        this.box(frame, 'GuideFrame', 0, 0, 580, 620, 0x101914, 0xd5a34f, 220);
+        const kind = this.revisitModal!, heading = kind === 'intro' ? 'REVISIT REWARDS' : kind === 'sidebar' ? 'PROFILE REWARD' : 'ADD TO HOME';
+        const title = text(frame, heading, 0, -230, 34, 0xe0e7d9, 510); title.fontFamily = 'Impact';
         const close = () => { this.revisitModal = undefined; this.revisitNotice = ''; this.showMenu(); };
-        this.pageButton(frame, 'revisit-close', '×', 298, -165, 48, 48, 0x1b2a23, 0x758a7a, 0xdde4d5, 26, scale, close);
+        this.pageButton(frame, 'revisit-close', '×', 248, -265, 62, 62, 0x1b2a23, 0x758a7a, 0xdde4d5, 28, scale, close);
         if (kind === 'intro') {
-            text(frame, `Earn ${REVISIT_REWARD_COINS} coins for each completed mission.`, 0, -76, 20, 0xc3d0c1, 590);
-            text(frame, 'Choose an option to see the steps.', 0, -36, 18, 0x9daf9f, 590);
-            available.forEach((mission, i) => this.pageButton(frame, `guide-${mission}`, mission === 'sidebar' ? 'PROFILE REWARD' : 'ADD TO HOME', available.length === 1 ? 0 : (i === 0 ? -145 : 145), 54, 260, 62, 0x344b3d, 0xd5a34f, 0xe4e8da, 20, scale, () => { this.revisitModal = mission; this.showMenu(); }, 'Impact'));
-            this.pageButton(frame, 'guide-later', 'MAYBE LATER', 0, 146, 200, 46, 0x1b2a23, 0x68796b, 0xbac7ba, 15, scale, close);
+            text(frame, `Earn ${REVISIT_REWARD_COINS} coins for each mission.`, 0, -155, 21, 0xc3d0c1, 500);
+            text(frame, 'Choose an option to see the steps.', 0, -110, 19, 0x9daf9f, 500);
+            available.forEach((mission, i) => this.pageButton(frame, `guide-${mission}`, mission === 'sidebar' ? 'PROFILE REWARD' : 'ADD TO HOME', 0, -15 + i * 90, 440, 72, 0x344b3d, 0xd5a34f, 0xe4e8da, 22, scale, () => { this.revisitModal = mission; this.showMenu(); }, 'Impact'));
+            this.pageButton(frame, 'guide-later', 'MAYBE LATER', 0, 220, 340, 70, 0x1b2a23, 0x68796b, 0xbac7ba, 19, scale, close);
         } else {
             const claimed = this.revisit.claimed(kind);
-            const lines = kind === 'sidebar'
-                ? ['1. Tap GET STARTED to open your TikTok profile.', '2. Open Iron Vector from your profile sidebar.', '3. Return here to receive your reward.']
-                : ['1. Tap ADD NOW and follow the TikTok instructions.', '2. Add Iron Vector to your device home screen.', '3. Return here to receive your reward.'];
-            lines.forEach((line, i) => this.menuText(frame, line, -270, -76 + i * 37, 18, 0xc3d0c1, 545, 'Arial'));
-            text(frame, claimed ? 'REWARD CLAIMED' : `REWARD: ${REVISIT_REWARD_COINS} COINS`, 0, 48, 18, claimed ? 0x8fd0ae : 0xe5bf68, 500);
-            const launchText = kind === 'sidebar' ? 'GET STARTED' : 'ADD NOW';
-            this.pageButton(frame, 'revisit-start', launchText, -144, 126, 250, 58, 0xd49a45, 0xffd276, 0x111713, 20, scale, () => { close(); this.revisit.start(kind); }, 'Impact');
-            this.pageButton(frame, 'revisit-check', claimed ? 'CLAIMED' : 'CHECK REWARD', 144, 126, 250, 58, 0x344b3d, 0x93a696, 0xe1e7da, 18, scale, claimed ? undefined : () => { this.revisitNotice = ''; this.revisit.refresh(true, kind); }, 'Impact');
-            if (this.revisitNotice) text(frame, this.revisitNotice, 0, 184, 15, 0xe5bf68, 610);
+            const lines = kind === 'sidebar' ? ['1. Tap GET STARTED.', '2. Open Iron Vector from your', '    TikTok profile sidebar.', '3. Return to collect your reward.'] : ['1. Tap ADD NOW.', '2. Follow the TikTok steps to add', '    the game to your home screen.', '3. Return to collect your reward.'];
+            lines.forEach((value, i) => this.menuText(frame, value, -235, -154 + i * 43, 21, 0xc3d0c1, 470, 'Arial'));
+            text(frame, claimed ? 'REWARD CLAIMED' : `REWARD: ${REVISIT_REWARD_COINS} COINS`, 0, 52, 20, claimed ? 0x8fd0ae : 0xe5bf68, 450);
+            this.pageButton(frame, 'revisit-start', kind === 'sidebar' ? 'GET STARTED' : 'ADD NOW', 0, 126, 440, 72, 0xd49a45, 0xffd276, 0x111713, 22, scale, () => { close(); this.revisit.start(kind); }, 'Impact');
+            this.pageButton(frame, 'revisit-check', claimed ? 'CLAIMED' : 'CHECK REWARD', 0, 214, 440, 72, 0x344b3d, 0x93a696, 0xe1e7da, 20, scale, claimed ? undefined : () => { this.revisitNotice = ''; this.revisit.refresh(true, kind); }, 'Impact');
+            if (this.revisitNotice) text(frame, this.revisitNotice, 0, 280, 15, 0xe5bf68, 530);
         }
-        const minTap = this.minimumTapSize();
-        for (const target of this.targets) { target.width = Math.max(target.width, minTap); target.height = Math.max(target.height, minTap); }
+        const minTap = this.minimumTapSize(); for (const target of this.targets) { target.width = Math.max(target.width, minTap); target.height = Math.max(target.height, minTap); }
     }
-
     private menuText(parent: Node, value: string, x: number, y: number, size: number, tint: number, width: number, family: string, bold = false, outline = false): Label {
         const label = text(parent, value, x, y, size, tint, width);
         label.node.getComponent(UITransform)!.setAnchorPoint(0, 0.5);
@@ -518,126 +498,98 @@ export class GameApp extends Component {
         return n;
     }
     private showLevels(): void {
-        const entering = this.page !== 'levels';
-        if (entering) this.levelOffset = 0;
-        this.clear('levels'); this.audio.playMusic('music-menu');
-        const f = this.pageFrame('levels'), parent = f.parent, cx = f.width / 2, oy = (f.height - 648) / 2;
-        const heading = text(parent, 'SELECT SECTOR', cx, 61 + oy, 52, 0xe1e6d8, 600); heading.fontFamily = 'Impact'; heading.isBold = true;
-        const progress = getCampaignProgress();
-        const summary = text(parent, `${progress.filter(p => p.cleared).length} / ${LEVELS.length} CLEARED`, cx, 113 + oy, 17, 0xd49a46, 400); summary.fontFamily = 'Consolas';
-        const listTop = 145 + oy;
-        this.levelScale = f.scale;
-        this.levelViewport = { left: f.left + (cx - 516) * f.scale, top: f.top + listTop * f.scale, width: 1032 * f.scale, height: 422 * f.scale };
-        const clip = node(parent, 'SectorList', cx, listTop + 211, 1032, 422);
-        const mask = clip.addComponent(Mask); mask.type = Mask.Type.GRAPHICS_RECT;
+        if (this.page !== 'levels') this.levelOffset = 0;
+        this.clear('levels'); this.audio.playMusic('music-menu'); this.background();
+        const p = this.content, cx = this.w / 2, width = Math.min(560, this.w - this.inset.left - this.inset.right - 32);
+        const top = this.inset.top + 170, bottom = this.h - this.inset.bottom - 112;
+        this.levelListHeight = Math.max(220, bottom - top); this.levelScale = 1;
+        this.levelViewport = { left: cx - width / 2, top, width, height: this.levelListHeight };
+        const title = text(p, 'SELECT SECTOR', cx, this.inset.top + 66, 48, 0xe1e6d8, this.w - 60); title.fontFamily = 'Impact';
+        const progress = getCampaignProgress(); text(p, `${progress.filter(v => v.cleared).length} / ${LEVELS.length} CLEARED`, cx, this.inset.top + 124, 18, 0xd49a46, 400).fontFamily = 'Consolas';
+        const clip = node(p, 'SectorList', cx, top + this.levelListHeight / 2, width, this.levelListHeight); clip.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
         this.levelCards = [];
         LEVELS.forEach((level, index) => {
             const state = progress[index], accent = !state.unlocked ? 0x465149 : state.cleared ? 0xd5a246 : 0x6fc5bb;
-            const card = this.box(clip, `Sector-${level.id}`, index % 2 ? 260 : -260, -162 + Math.floor(index / 2) * 112, 500, 98, state.unlocked ? 0x111a16 : 0x0d120f, accent, state.unlocked ? 199 : 92);
-            const g = card.getComponent(Graphics)!; rect(g, -248, -49, 8, 98, accent, state.unlocked ? 255 : 107);
-            this.menuText(card, String(level.id).padStart(2, '0'), -218, -3, 39, state.unlocked ? 0xe0e5d8 : 0x59625c, 65, 'Impact');
-            this.menuText(card, state.unlocked ? level.name : 'CLASSIFIED', -143, -11, 20, state.unlocked ? 0xd9dfd2 : 0x59625c, 345, 'Consolas', true);
-            this.menuText(card, state.cleared ? 'CLEARED' : state.unlocked ? 'READY' : 'LOCKED', -143, 24, 15, accent, 200, 'Consolas');
-            if (state.cleared) this.menuText(card, '★'.repeat(state.stars) + '☆'.repeat(3 - state.stars), 145, 24, 20, 0xffd05c, 90, 'Georgia');
-            const target = this.pageTarget(card, `level-${level.id}`, 500, 98, f.scale, () => this.startBattle(level.id));
-            target.enabled = state.unlocked;
-            this.levelCards.push({ node: card, target, row: Math.floor(index / 2) });
+            const card = this.box(clip, `Sector-${level.id}`, 0, -this.levelListHeight / 2 + 49 + index * 112, width - 4, 98, state.unlocked ? 0x111a16 : 0x0d120f, accent, 199);
+            rect(card.getComponent(Graphics)!, -(width - 4) / 2 + 2, -49, 8, 98, accent);
+            this.menuText(card, String(level.id).padStart(2, '0'), -width / 2 + 28, -3, 39, 0xe0e5d8, 65, 'Impact');
+            this.menuText(card, state.unlocked ? level.name : 'CLASSIFIED', -width / 2 + 105, -11, 20, 0xd9dfd2, width - 130, 'Consolas', true);
+            this.menuText(card, state.cleared ? 'CLEARED' : state.unlocked ? 'READY' : 'LOCKED', -width / 2 + 105, 24, 15, accent, 200, 'Consolas');
+            if (state.cleared) this.menuText(card, '★'.repeat(state.stars) + '☆'.repeat(3 - state.stars), width / 2 - 110, 24, 20, 0xffd05c, 90, 'Georgia');
+            const target = this.pageTarget(card, `level-${level.id}`, width - 4, 98, 1, () => this.startBattle(level.id)); target.enabled = state.unlocked;
+            this.levelCards.push({ node: card, target, row: index });
         });
-        this.levelScrollbar = node(parent, 'Scrollbar', cx + 526, listTop).addComponent(Graphics);
-        this.pageButton(parent, 'back', 'BACK TO HQ', cx, 607 + oy, 270, 54, 0x34453c, 0x82988a, 0xd9e0d3, 22, f.scale, () => this.showMenu(), 'Impact');
-        this.setLevelOffset(this.levelOffset);
-        this.commit();
+        this.levelScrollbar = node(p, 'Scrollbar', cx + width / 2 + 8, top).addComponent(Graphics);
+        this.pageButton(p, 'back', 'BACK TO HQ', cx, this.h - this.inset.bottom - 55, Math.min(400, this.w - 60), 76, 0x34453c, 0x82988a, 0xd9e0d3, 24, 1, () => this.showMenu(), 'Impact');
+        this.setLevelOffset(this.levelOffset); this.commit();
     }
     private setLevelOffset(value: number): void {
-        this.levelOffset = clamp(value, 0, Math.ceil(LEVELS.length / 2) * 112 - 422);
-        const v = this.levelViewport;
+        const contentHeight = LEVELS.length * 112, height = this.levelListHeight, max = Math.max(0, contentHeight - height);
+        this.levelOffset = clamp(value, 0, max); const v = this.levelViewport;
         for (const card of this.levelCards) {
             const y = card.row * 112 - this.levelOffset;
-            card.node.setPosition(card.node.position.x, -(-211 + y + 49));
-            const top = Math.max(0, y), bottom = Math.min(422, y + 98);
-            card.node.active = bottom > top;
-            card.target.y = v.top + (top + bottom) * this.levelScale / 2;
-            card.target.height = Math.max(0, bottom - top) * this.levelScale;
+            card.node.setPosition(card.node.position.x, -(-height / 2 + y + 49));
+            const top = Math.max(0, y), bottom = Math.min(height, y + 98);
+            card.node.active = bottom > top; card.target.y = v.top + (top + bottom) / 2; card.target.height = Math.max(0, bottom - top);
         }
-        if (this.levelScrollbar) {
-            const g = this.levelScrollbar; g.clear();
-            rect(g, 0, 0, 6, 422, 0x34463a, 180, 3);
-            const handle = Math.max(42, 422 * 422 / (Math.ceil(LEVELS.length / 2) * 112));
-            rect(g, 0, (422 - handle) * this.levelOffset / (Math.ceil(LEVELS.length / 2) * 112 - 422), 6, handle, 0xd5a246, 242, 3);
-        }
+        if (this.levelScrollbar) { const g = this.levelScrollbar; g.clear(); rect(g, 0, 0, 6, height, 0x34463a, 180, 3); const handle = Math.max(42, height * height / contentHeight); if (max > 0) rect(g, 0, (height - handle) * this.levelOffset / max, 6, handle, 0xd5a246, 242, 3); }
     }
     private showGarage(): void {
         const entering = this.page !== 'garage', state = getGarageState();
-        if (entering || !this.garagePreview) {
-            this.garagePreview = { ...state.equipped }; this.garageSlot = 'turret';
-            this.garageSelectedId = this.garagePreview.turret; this.garagePage = 0; this.toast = '';
-        }
-        this.clear('garage'); this.audio.playMusic('music-menu');
-        const f = this.pageFrame('garage'), p = f.parent, w = f.width, h = f.height, scale = f.scale;
-        this.pageButton(p, 'back', '←  HQ', 85, 42, 126, 60, 0x1d2b24, 0x607267, 0xdbe3d6, 23, scale, () => this.showMenu());
-        this.menuText(p, 'TANK GARAGE', 166, 36, 39, 0xdbe3d6, 430, 'Impact', true);
-        this.box(p, 'Coins', w - 140, 39, 240, 54, 0x17221c, 0xd5a34f);
-        const coin = node(p, 'CoinIcon', w - 230, 39).addComponent(Graphics); circle(coin, 0, 0, 14, 0xd69b3f); ring(coin, 0, 0, 14, 0xffd276, 2);
-        text(p, 'C', w - 230, 39, 17, 0x17150d, 22).fontFamily = 'Impact';
-        const coins = text(p, `${String(state.coins).padStart(5, '0')} COIN`, w - 112, 39, 25, 0xf0c86e, 170); coins.fontFamily = 'Consolas';
-        const slots: EquipmentSlot[] = ['turret', 'loader', 'tracks', 'armor', 'shield', 'stealth', 'repair', 'paint'];
-        const tabWidth = (w - 40 - 42) / 8;
-        slots.forEach((slot, index) => {
-            const active = slot === this.garageSlot, meta = SLOT_META[slot], x = 20 + index * (tabWidth + 6) + tabWidth / 2;
-            const tab = this.pageButton(p, `slot-${slot}`, meta.name, x, 119, tabWidth, 70, active ? 0x29372f : 0x151f1a, active ? meta.accent : 0x46554c, active ? 0xdbe3d6 : 0xadbcb0, 25, scale, () => {
-                this.garageSlot = slot; this.garageSelectedId = this.garagePreview![slot];
-                this.garagePage = Math.max(0, Math.floor(ACCESSORIES[slot].findIndex(item => item.id === this.garageSelectedId) / 3)); this.toast = ''; this.showGarage();
-            });
-            rect(tab.getComponent(Graphics)!, -tabWidth / 2, 31, tabWidth, 4, meta.accent, active ? 255 : 102);
+        if (entering || !this.garagePreview) { this.garagePreview = { ...state.equipped }; this.garageSlot = 'turret'; this.garageSelectedId = this.garagePreview.turret; this.garagePage = 0; this.toast = ''; }
+        this.clear('garage'); this.audio.playMusic('music-menu'); this.background();
+        const p = this.content, w = this.w, cx = w / 2, top = this.inset.top, slots: EquipmentSlot[] = ['turret','loader','tracks','armor','shield','stealth','repair','paint'];
+        this.pageButton(p, 'back', '← HQ', this.inset.left + 60, top + 40, 112, 65, 0x1d2b24, 0x607267, 0xdbe3d6, 22, 1, () => this.showMenu());
+        const heading = text(p, 'TANK GARAGE', cx, top + 40, 32, 0xdbe3d6, 300); heading.fontFamily = 'Impact';
+        text(p, `${String(state.coins).padStart(5, '0')} C`, w - this.inset.right - 65, top + 40, 21, 0xf0c86e, 130).fontFamily = 'Consolas';
+        const gap = 6, tabW = (w - 40 - 3 * gap) / 4;
+        slots.forEach((slot, i) => {
+            const meta = SLOT_META[slot], active = slot === this.garageSlot, x = 20 + tabW / 2 + (i % 4) * (tabW + gap), y = top + 112 + Math.floor(i / 4) * 80;
+            const btn = this.pageButton(p, `slot-${slot}`, meta.name, x, y, tabW, 76, active ? 0x29372f : 0x151f1a, active ? meta.accent : 0x46554c, active ? 0xdbe3d6 : 0xadbcb0, 21, 1, () => {
+                this.garageSlot = slot; this.garageSelectedId = this.garagePreview![slot]; this.garagePage = Math.max(0, Math.floor(ACCESSORIES[slot].findIndex(item => item.id === this.garageSelectedId) / 3)); this.toast = ''; this.showGarage();
+            }); rect(btn.getComponent(Graphics)!, -tabW / 2, 34, tabW, 4, meta.accent, active ? 255 : 102);
         });
-        const rightX = w - 274, panelHeight = h - 184;
-        this.box(p, 'InventoryPanel', 187, 164 + panelHeight / 2, 334, panelHeight, 0x111a16, 0x576a5e, 117);
-        this.box(p, 'PreviewPanel', (366 + rightX - 12) / 2, 164 + panelHeight / 2, rightX - 378, panelHeight, 0x0e1713, 0x576a5e, 107);
-        this.box(p, 'StatsPanel', rightX + 127, 164 + panelHeight / 2, 254, panelHeight, 0x111a16, 0x576a5e, 117);
-        const items = ACCESSORIES[this.garageSlot], pages = Math.max(1, Math.ceil(items.length / 3));
+        const previewY = top + 355, mid = cx - 100;
+        this.box(p, 'PreviewPanel', cx, previewY, w - 40, 250, 0x0e1713, 0x576a5e, 110);
+        text(p, 'LIVE PREVIEW', mid, previewY - 100, 19, 0xdbe3d6, 250);
+        const pad = node(p, 'PreviewPad', mid, previewY + 18).addComponent(Graphics); ring(pad, 0, 0, 98, 0x586b5e, 2, 110);
+        this.drawGarageTank(p, mid, previewY + 22, this.garagePreview!);
+        const profile = getCombatProfile(this.garagePreview!), saved = getCombatProfile(state.equipped), sx = cx + 70;
+        const stats: Array<{ label: string; key: keyof CombatProfile; unit: string; decimals?: number }> = [
+            {label:'HP',key:'health',unit:''},{label:'ATK',key:'attack',unit:''},{label:'RATE',key:'fireRate',unit:'/s',decimals:1},{label:'AMMO',key:'magazineCapacity',unit:''},
+            {label:'RELOAD',key:'reloadRate',unit:'/s',decimals:1},{label:'SPEED',key:'speed',unit:''},{label:'DEF',key:'defense',unit:'%'},{label:'TURN',key:'turnRate',unit:'°/s'}];
+        this.menuText(p, 'COMBAT STATS', sx, previewY - 103, 18, 0xdbe3d6, 220, 'Arial');
+        stats.forEach((row, i) => { const val = Number(profile[row.key]), delta = val - Number(saved[row.key]), y = previewY - 70 + i * 25;
+            this.menuText(p, row.label, sx, y, 16, 0xbbcabd, 90, 'Arial');
+            this.menuText(p, `${val.toFixed(row.decimals ?? 0)}${row.unit}${Math.abs(delta) < .01 ? '' : ` (${delta > 0 ? '+' : ''}${delta.toFixed(row.decimals ?? 0)})`}`, sx + 92, y, 16, delta > .01 ? 0x8ee0b3 : delta < -.01 ? 0xef9a81 : 0xdbe3d6, Math.max(80, w - sx - 112), 'Consolas'); });
+        const items = ACCESSORIES[this.garageSlot], pages = Math.max(1, Math.ceil(items.length / 3)), listY = top + 538;
         this.garagePage = clamp(this.garagePage, 0, pages - 1);
-        items.slice(this.garagePage * 3, this.garagePage * 3 + 3).forEach((item, index) => {
-            const selected = item.id === this.garageSelectedId, equipped = state.equipped[this.garageSlot] === item.id, owned = state.owned[this.garageSlot].includes(item.id);
-            const card = this.box(p, `item-${item.id}`, 187, 231 + index * 118, 314, 110, selected ? 0x26352d : 0x17231d, selected ? item.accent : 0x526157, selected ? 242 : 90);
-            rect(card.getComponent(Graphics)!, -157, -55, 5, 110, item.accent, equipped ? 255 : selected ? 191 : 71);
-            this.menuText(card, item.name, -139, -32, 24, 0xdbe3d6, 282, 'Arial');
-            this.menuText(card, equipped ? 'EQUIPPED' : owned ? 'OWNED' : `${item.cost} COIN`, -139, 7, 22, equipped ? 0x8ee0b3 : owned ? 0xb6c6b8 : 0xe7be68, 282, 'Arial');
-            this.menuText(card, item.perks[0] || '', -139, 35, 20, 0xaebdaf, 282, 'Arial');
-            this.pageTarget(card, `item-${item.id}`, 314, 110, scale, () => { this.garageSelectedId = item.id; this.garagePreview = { ...this.garagePreview!, [this.garageSlot]: item.id }; this.toast = ''; this.showGarage(); });
+        items.slice(this.garagePage * 3, this.garagePage * 3 + 3).forEach((item, i) => {
+            const equipped = state.equipped[this.garageSlot] === item.id, owned = state.owned[this.garageSlot].includes(item.id), selected = item.id === this.garageSelectedId;
+            const card = this.box(p, `item-${item.id}`, cx, listY + i * 88, w - 40, 80, selected ? 0x26352d : 0x17231d, selected ? item.accent : 0x526157, selected ? 242 : 90);
+            rect(card.getComponent(Graphics)!, -(w - 40) / 2, -40, 6, 80, item.accent, 220);
+            this.menuText(card, item.name, -(w - 40) / 2 + 20, -15, 23, 0xdbe3d6, w - 230, 'Arial');
+            this.menuText(card, item.perks[0] || '', -(w - 40) / 2 + 20, 18, 17, 0xaebdaf, w - 230, 'Arial');
+            const status = text(card, equipped ? 'EQUIPPED' : owned ? 'OWNED' : `${item.cost} COIN`, (w - 40) / 2 - 88, 0, 19, equipped ? 0x8ee0b3 : owned ? 0xb6c6b8 : 0xe7be68, 155); status.fontFamily = 'Arial';
+            this.pageTarget(card, `item-${item.id}`, w - 40, 80, 1, () => { this.garageSelectedId = item.id; this.garagePreview = { ...this.garagePreview!, [this.garageSlot]: item.id }; this.toast = ''; this.showGarage(); });
         });
-        if (pages > 1) {
-            this.box(p, 'Pager', 187, 571, 314, 62, 0x131e18, 0x53635a, 115);
-            text(p, `${this.garagePage + 1} / ${pages}`, 187, 571, 22, 0xdbe3d6, 120).fontFamily = 'Consolas';
-            this.pageButton(p, 'garage-prev', '←', 65, 571, 62, 54, this.garagePage > 0 ? 0x26382f : 0x19231e, 0x455149, this.garagePage > 0 ? 0xd8e0d6 : 0x536058, 28, scale, this.garagePage > 0 ? () => { this.garagePage--; this.showGarage(); } : undefined, 'Consolas');
-            this.pageButton(p, 'garage-next', '→', 309, 571, 62, 54, this.garagePage < pages - 1 ? 0x26382f : 0x19231e, SLOT_META[this.garageSlot].accent, this.garagePage < pages - 1 ? 0xd8e0d6 : 0x536058, 28, scale, this.garagePage < pages - 1 ? () => { this.garagePage++; this.showGarage(); } : undefined, 'Consolas');
-        }
-        const center = (366 + rightX - 12) / 2, pad = node(p, 'PreviewPad', center, 329).addComponent(Graphics);
-        ring(pad, 0, 0, 144, 0x586b5e, 2, 110); ring(pad, 0, 0, 166, SLOT_META[this.garageSlot].accent, 1, 56);
-        text(p, 'LIVE PREVIEW', center, 192, 24, 0xdbe3d6, 250);
-        this.drawGarageTank(p, center, 329, this.garagePreview!);
-        const item = items.find(entry => entry.id === this.garageSelectedId) || items[0];
-        const detailWidth = rightX - 390, detailHeight = h - 496;
-        this.box(p, 'Details', 378 + detailWidth / 2, 466 + detailHeight / 2, detailWidth, detailHeight, 0x141f19, item.accent, 128);
-        this.menuText(p, item.name, 394, 488, 25, 0xdbe3d6, detailWidth - 30, 'Arial');
-        const desc = this.menuText(p, item.description, 394, 525, 22, 0xb6c6b8, detailWidth - 32, 'Arial');
-        desc.node.getComponent(UITransform)!.setContentSize(detailWidth - 32, 58); desc.enableWrapText = true; desc.overflow = Label.Overflow.SHRINK;
-        this.menuText(p, item.perks.join('  ·  '), 394, 579, 21, 0xe5c888, Math.max(100, detailWidth - 200), 'Arial');
+        const pagerY = listY + 264;
+        this.pageButton(p, 'garage-prev', '←', cx - 180, pagerY, 80, 76, 0x26382f, 0x455149, 0xd8e0d6, 28, 1, this.garagePage > 0 ? () => { this.garagePage--; this.showGarage(); } : undefined);
+        text(p, `${this.garagePage + 1} / ${pages}`, cx, pagerY, 20, 0xdbe3d6, 140).fontFamily = 'Consolas';
+        this.pageButton(p, 'garage-next', '→', cx + 180, pagerY, 80, 76, 0x26382f, 0xd5a34f, 0xd8e0d6, 28, 1, this.garagePage < pages - 1 ? () => { this.garagePage++; this.showGarage(); } : undefined);
+        const item = items.find(entry => entry.id === this.garageSelectedId) || items[0], detailY = pagerY + 100;
+        this.box(p, 'Details', cx, detailY, w - 40, 130, 0x141f19, item.accent, 128);
+        this.menuText(p, item.name, 35, detailY - 43, 22, 0xdbe3d6, w - 70, 'Arial');
+        const desc = this.menuText(p, item.description, 35, detailY - 7, 17, 0xb6c6b8, w - 70, 'Arial'); desc.node.getComponent(UITransform)!.setContentSize(w - 70, 44); desc.enableWrapText = true;
+        this.menuText(p, item.perks.join('  ·  '), 35, detailY + 43, 17, 0xe5c888, w - 70, 'Arial');
         const owned = state.owned[this.garageSlot].includes(item.id), equipped = state.equipped[this.garageSlot] === item.id;
         const canUnequip = (this.garageSlot === 'shield' || this.garageSlot === 'stealth' || this.garageSlot === 'repair') && item.id !== 'none' && equipped;
-        const actionLabel = !owned ? 'BUY & EQUIP' : canUnequip ? 'UNEQUIP' : equipped ? 'EQUIPPED' : 'EQUIP';
-        this.pageButton(p, 'equip', actionLabel, 378 + detailWidth - 91, 573, 178, 70, equipped && !canUnequip ? 0x1b2922 : 0x26382f, !owned ? 0xd5a34f : canUnequip ? 0xb2786d : equipped ? 0x527264 : item.accent, equipped && !canUnequip ? 0x9baaa0 : 0xe5e6d9, 24, scale, equipped && !canUnequip ? undefined : () => {
-            if (canUnequip) {
-                const updated = unequipAccessory(this.garageSlot as 'shield' | 'stealth' | 'repair');
-                this.garagePreview = { ...updated.equipped }; this.garageSelectedId = 'none'; this.toast = 'Module removed. Loadout saved.';
-            } else {
-                const result = purchaseAccessory(this.garageSlot, item.id);
-                if (result.success) { this.garagePreview = { ...result.state.equipped }; this.toast = owned ? 'Part equipped. Loadout saved.' : 'Purchase complete. Part equipped.'; }
-                else this.toast = 'Not enough coins. Defeat enemies and collect their drops.';
-            }
-            this.showGarage();
+        const action = !owned ? 'BUY & EQUIP' : canUnequip ? 'UNEQUIP' : equipped ? 'EQUIPPED' : 'EQUIP';
+        this.pageButton(p, 'equip', action, cx, Math.min(this.h - this.inset.bottom - 52, detailY + 112), Math.min(440, w - 50), 76, equipped && !canUnequip ? 0x1b2922 : 0x26382f, item.accent, 0xe5e6d9, 23, 1, equipped && !canUnequip ? undefined : () => {
+            if (canUnequip) { const updated = unequipAccessory(this.garageSlot as 'shield'|'stealth'|'repair'); this.garagePreview = { ...updated.equipped }; this.garageSelectedId = 'none'; this.toast = 'Module removed.'; }
+            else { const result = purchaseAccessory(this.garageSlot, item.id); if (result.success) { this.garagePreview = { ...result.state.equipped }; this.toast = 'Loadout saved.'; } else this.toast = 'Not enough coins.'; } this.showGarage();
         });
-        this.drawGarageStats(p, rightX + 12, state.equipped, this.garagePreview!);
-        if (this.toast) text(p, this.toast, w / 2, h - 17, 18, 0xe5c888, w - 80);
+        if (this.toast) text(p, this.toast, cx, this.h - this.inset.bottom - 12, 16, 0xe5c888, w - 40);
         this.commit();
     }
     private drawGarageStats(p: Node, x: number, savedLoadout: Loadout, previewLoadout: Loadout): void {
@@ -699,51 +651,52 @@ export class GameApp extends Component {
         this.lastEffect = 0;
         this.terrainSignature = '';
         this.camera.set(0, 0);
-        const world = node(this.content, 'Battlefield');
+        this.battleViewport = node(this.content, 'BattleViewport');
+        this.battleViewport.addComponent(Mask).type = Mask.Type.GRAPHICS_RECT;
+        this.layoutBattleViewport();
+        const world = node(this.battleViewport, 'Battlefield');
         this.world = world;
         this.terrain = node(world, 'Terrain').addComponent(Graphics);
         this.moving = node(world, 'ProjectilesAndEffects').addComponent(Graphics);
-        this.camera.set(clamp(this.battle.player.x - this.w / 2, 0, Math.max(0, MAP_WIDTH - this.w)), clamp(this.battle.player.y - this.h / 2, -96, MAP_HEIGHT - this.h));
+        const viewportHeight = this.battleViewportHeight();
+        this.camera.set(clamp(this.battle.player.x - this.w / 2, 0, Math.max(0, MAP_WIDTH - this.w)), viewportHeight >= MAP_HEIGHT ? (MAP_HEIGHT - viewportHeight) / 2 : clamp(this.battle.player.y - viewportHeight / 2, 0, MAP_HEIGHT - viewportHeight));
         this.audio.playMusic('music-battle');
         this.createHud();
         this.drawTerrain();
         this.renderBattle();
     }
+    private battleViewportTop(): number { return this.inset.top + 140; }
+    private battleViewportHeight(): number { return Math.max(1, this.h - this.battleViewportTop()); }
+    private layoutBattleViewport(): void {
+        if (!this.battleViewport) return;
+        const top = this.battleViewportTop(), height = this.battleViewportHeight();
+        this.battleViewport.setPosition(this.w / 2, -(top + height / 2));
+        this.battleViewport.getComponent(UITransform)!.setContentSize(this.w, height);
+    }
     private createHud(): void {
-        this.hud?.destroy();
-        this.hud = node(this.content, 'HUD');
-        this.targets = [];
-        const p = this.battle!.player;
-        const left = this.inset.left, right = this.w - this.inset.right;
+        this.hud?.destroy(); this.hud = node(this.content, 'HUD'); this.targets = [];
+        const p = this.battle!.player, left = this.inset.left, right = this.w - this.inset.right, top = this.inset.top;
         const bar = node(this.hud, 'TopBar').addComponent(Graphics);
-        rect(bar, 0, 0, this.w, 88 + this.inset.top, 0x0b110e, 248);
-        line(bar, 0, 88 + this.inset.top, this.w, 88 + this.inset.top, 0x526449, 2);
-        this.hudText = text(this.hud, '', left + 145, this.inset.top + 22, 18, 0xe7c477, 285);
-        this.statusText = text(this.hud, '', this.w / 2, this.inset.top + 26, 18, 0xb6d0b0, this.w - 720);
-        this.buffText = text(this.hud, '', this.w / 2, this.inset.top + 62, 13, 0x93d6bd, this.w - 540);
-        this.hp = node(this.hud, 'HP', left, this.inset.top + 51).addComponent(Graphics);
-        this.button(this.hud, 'pause', 'II', right - 135, this.inset.top + 35, 64, 58, () => this.showPause());
-        const minimumTapSize = this.minimumTapSize();
-        const pauseTarget = this.targets[this.targets.length - 1];
-        pauseTarget.width = Math.max(pauseTarget.width, minimumTapSize);
-        pauseTarget.height = Math.max(pauseTarget.height, minimumTapSize);
-        const fy = this.h - this.inset.bottom - 99, fx = right - 105;
-        const add = (id: string, label: string, x: number, y: number, r: number, accent: number, click: () => void, hold = false) => { const g = node(this.hud!, id + '-visual', x, y).addComponent(Graphics); circle(g, 0, 0, r, 0x101d17, 225); ring(g, 0, 0, r, accent, 3); ring(g, 0, 0, r - 8, accent, 1, 85); text(g.node, label, 0, 0, r * 0.37, accent, r * 1.8); this.targets.push({ id, x, y, width: r * 2, height: r * 2, radius: r, hold, onClick: click }); };
-        add('fire', 'FIRE', fx, fy, 68, 0xe97d53, () => p.shoot(p.lastMove, this.battle!.now), true);
-        if (p.hasShieldModule())
-            add('shield', 'AEGIS', fx - 142, fy + 25, 39, 0x62c7c1, () => this.battle!.useSkill('shield'));
-        if (p.hasStealthModule())
-            add('stealth', 'CLOAK', fx - 105, fy - 110, 37, 0xb58be5, () => this.battle!.useSkill('stealth'));
-        if (p.hasRepairModule())
-            add('repair', 'FIX', fx + 25, fy - 144, 37, 0x83d482, () => this.battle!.useSkill('repair'));
-        for (const target of this.targets) {
-            if (target.radius !== undefined) target.radius = Math.max(target.radius, minimumTapSize / 2);
-        }
+        rect(bar, 0, 0, this.w, top + 140, 0x0b110e, 248); line(bar, 0, top + 140, this.w, top + 140, 0x526449, 2);
+        this.hudText = text(this.hud, '', left + 245, top + 25, 20, 0xe7c477, 270);
+        this.statusText = text(this.hud, '', this.w / 2, top + 77, 18, 0xb6d0b0, this.w - 54);
+        this.buffText = text(this.hud, '', this.w / 2, top + 113, 14, 0x93d6bd, this.w - 50);
+        this.hp = node(this.hud, 'HP', left + 110, top + 47).addComponent(Graphics);
+        this.button(this.hud, 'pause', 'II', left + 40, top + 34, 80, 68, () => this.showPause());
+        const minTap = this.minimumTapSize(), pauseTarget = this.targets[this.targets.length - 1]; pauseTarget.width = Math.max(pauseTarget.width, minTap); pauseTarget.height = Math.max(pauseTarget.height, minTap);
+        const fy = this.h - this.inset.bottom - 125, fx = right - 95;
+        const add = (id: string, label: string, x: number, y: number, r: number, accent: number, click: () => void, hold = false) => {
+            const g = node(this.hud!, id + '-visual', x, y).addComponent(Graphics); circle(g, 0, 0, r, 0x101d17, 225); ring(g, 0, 0, r, accent, 3); ring(g, 0, 0, r - 8, accent, 1, 85); text(g.node, label, 0, 0, r * .37, accent, r * 1.8);
+            this.targets.push({ id, x, y, width: r * 2, height: r * 2, radius: Math.max(r, minTap / 2), hold, onClick: click });
+        };
+        add('fire', 'FIRE', fx, fy, 72, 0xe97d53, () => p.shoot(p.lastMove, this.battle!.now), true);
+        if (p.hasShieldModule()) add('shield', 'AEGIS', fx - 190, fy - 145, 42, 0x62c7c1, () => this.battle!.useSkill('shield'));
+        if (p.hasStealthModule()) add('stealth', 'CLOAK', fx - 95, fy - 145, 42, 0xb58be5, () => this.battle!.useSkill('stealth'));
+        if (p.hasRepairModule()) add('repair', 'FIX', fx, fy - 145, 42, 0x83d482, () => this.battle!.useSkill('repair'));
         this.controls = node(this.hud, 'ControlFeedback').addComponent(Graphics);
-        this.router.origin.set(left + 136, this.h - this.inset.bottom - 105);
-        this.router.zone = { left: left + 25, top: this.h * 0.51, right: Math.min(this.w * 0.45, fx - 235), bottom: this.h - this.inset.bottom - 20 };
-        this.commit();
-        this.router.joystickEnabled = !this.paused && !this.battle!.result;
+        this.router.origin.set(left + 105, this.h - this.inset.bottom - 125);
+        this.router.zone = { left: left + 12, top: this.h - this.inset.bottom - 300, right: this.w * .48, bottom: this.h - this.inset.bottom - 12 };
+        this.commit(); this.router.joystickEnabled = !this.paused && !this.battle!.result;
     }
     private drawTerrain(): void {
         const b = this.battle!, g = this.terrain!;
@@ -776,10 +729,11 @@ export class GameApp extends Component {
         if (!this.world || !this.moving)
             return;
         const targetX = clamp(p.x - this.w / 2, 0, Math.max(0, MAP_WIDTH - this.w));
-        const targetY = clamp(p.y - this.h / 2, -96, MAP_HEIGHT - this.h);
+        const viewportHeight = this.battleViewportHeight();
+        const targetY = viewportHeight >= MAP_HEIGHT ? (MAP_HEIGHT - viewportHeight) / 2 : clamp(p.y - viewportHeight / 2, 0, MAP_HEIGHT - viewportHeight);
         this.camera.x += (targetX - this.camera.x) * 0.16;
         this.camera.y += (targetY - this.camera.y) * 0.16;
-        this.world.setPosition(-this.camera.x, this.camera.y);
+        this.world.setPosition(-this.w / 2 - this.camera.x, viewportHeight / 2 + this.camera.y);
         const signature = b.walls.filter(w => !w.active).length.toString();
         if (signature !== this.terrainSignature) {
             this.terrainSignature = signature;
@@ -836,12 +790,12 @@ export class GameApp extends Component {
         // Keep bullets and health bars above the hulls.
         g.node.setSiblingIndex(this.world.children.length - 1);
         this.hudText!.string = `SECTOR ${String(b.level).padStart(2, '0')}  /  ${p.currentAmmo} / ${p.magazineCapacity} AMMO`;
-        this.statusText!.string = `HOSTILES ${b.remaining}    SCORE ${b.score}    COINS ${getGarageState().coins}`;
+        this.statusText!.string = `HOSTILES ${b.remaining}   SCORE ${b.score}   COINS ${getGarageState().coins}`;
         const cooldown = (ready: number) => Math.ceil(Math.max(0, ready - b.now) / 1000);
         this.buffText!.string = `AEGIS ${p.hasShieldModule() ? cooldown(p.skillReadyAt) + 's' : '--'}   CLOAK ${p.hasStealthModule() ? cooldown(p.stealthReadyAt) + 's' : '--'}   FIX ${p.repairUsesRemaining} / ${cooldown(p.repairReadyAt)}s   ${p.getActiveBuffs(b.now).map(v => POWER_UPS[v.type].shortName).join(' ')}`;
         this.hp!.clear();
-        rect(this.hp!, 0, 0, 250, 14, 0x29382b);
-        rect(this.hp!, 0, 0, 250 * p.health / p.maxHealth, 14, p.health / p.maxHealth < 0.3 ? 0xd96b4a : 0x84bd79);
+        rect(this.hp!, 0, 0, 220, 12, 0x29382b);
+        rect(this.hp!, 0, 0, 220 * p.health / p.maxHealth, 12, p.health / p.maxHealth < 0.3 ? 0xd96b4a : 0x84bd79);
         this.drawControls();
         if (b.effects.length) {
             for (const e of b.effects)
@@ -884,10 +838,10 @@ export class GameApp extends Component {
             const b = this.battle!;
             // Off-screen hostiles stay discoverable without covering the thumb controls.
             for (const enemy of b.enemies) {
-                const x = enemy.x - this.camera.x, y = enemy.y - this.camera.y;
-                if (x >= 30 && x <= this.w - 30 && y >= 120 && y <= this.h - 35)
+                const x = enemy.x - this.camera.x, y = enemy.y - this.camera.y + this.battleViewportTop();
+                if (x >= 30 && x <= this.w - 30 && y >= this.battleViewportTop() + 30 && y <= this.h - 35)
                     continue;
-                const ex = clamp(x, this.inset.left + 28, this.w - this.inset.right - 28), ey = clamp(y, 132, this.h - 260);
+                const ex = clamp(x, this.inset.left + 28, this.w - this.inset.right - 28), ey = clamp(y, this.battleViewportTop() + 25, this.h - 300);
                 const a = Math.atan2(y - ey, x - ex);
                 circle(g, ex, ey, 16, 0x0b110e, 220);
                 ring(g, ex, ey, 16, enemy.enemyType === 'boss' ? 0xf4c061 : 0xe58a62, 2);
@@ -911,144 +865,54 @@ export class GameApp extends Component {
         }
     }
     private showPause(): void {
-        if (this.battle?.result)
-            return;
-        this.paused = true;
-        this.resetInput();
-        this.router.joystickEnabled = false;
-        this.overlay?.destroy();
-        this.overlay = node(this.content, 'PauseOverlay');
-        this.targets = [];
-        const veil = this.overlay.addComponent(Graphics);
-        rect(veil, 0, 0, this.w, this.h, 0x020604, 214);
-        const availableWidth = this.w - this.inset.left - this.inset.right;
-        const availableHeight = this.h - this.inset.top - this.inset.bottom;
-        const scale = Math.min(1, availableWidth / 710, availableHeight / 430);
-        const frame = node(this.overlay, 'PauseFrame', this.w / 2, this.h / 2 + (this.h - GAME_HEIGHT) * 0.04, 690, 410);
-        frame.setScale(scale, scale, 1);
-        const g = frame.addComponent(Graphics);
-        rect(g, -345, -205, 690, 410, 0x0e1713, 252);
-        g.strokeColor = color(0x8fa193, 117); g.lineWidth = 2; g.rect(-345, -205, 690, 410); g.stroke();
-        g.strokeColor = color(0xd7a04a, 61); g.lineWidth = 1; g.rect(-332, -192, 664, 384); g.stroke();
-        g.fillColor = color(0xd49a45, 56); g.moveTo(345, 205); g.lineTo(245, 205); g.lineTo(345, 105); g.close(); g.fill();
-        for (let y = -160; y <= 160; y += 24) line(g, -316, y, 316, y, 0x93a697, 1, 31);
-        rect(g, -343, -205, 12, 410, 0xd49a45, 245);
-        this.menuTrackedText(frame, 'TACTICAL HOLD', -286, -150, 12, 0xd6a24f, 3);
-        this.menuText(frame, 'PAUSED', -290, -88, 58, 0xdce3d4, 340, 'Impact', true, true);
-        const level = this.battle!.level, name = LEVELS[level - 1].name;
-        const status = text(frame, `SECTOR ${String(level).padStart(2, '0')}\n${name}`, 155, -91, 12, 0x9cad9f, 270);
-        status.fontFamily = 'Consolas'; status.horizontalAlign = Label.HorizontalAlign.RIGHT;
-        status.node.getComponent(UITransform)!.setContentSize(270, 42); status.enableWrapText = true;
-        rect(g, -288, -49, 576, 2, 0xd49a45, 87);
-        text(frame, 'Combat paused. Choose your next action.', 0, -18, 15, 0xaebcaf, 560);
-        const makePauseButton = (id: string, x: number, title: string, caption: string, fill: number, tint: number, action: () => void) => {
-            const button = this.box(frame, id, x, 85, 180, 94, fill, 0xd6b36b, 82);
-            const label = text(button, title, 0, -13, 20, tint, 168); label.fontFamily = 'Impact';
-            const sub = text(button, caption, 0, 19, 9, tint, 168); sub.fontFamily = 'Consolas'; sub.color = color(tint, 179);
-            this.pageTarget(button, id, 180, 94, scale, action);
-        };
-        makePauseButton('resume', -198, 'CONTINUE', 'RESUME', 0xd49a45, 0x111713, () => this.resume());
-        makePauseButton('retry', 0, 'RESTART', 'REDEPLOY', 0x40574b, 0xe1e7da, () => this.startBattle(this.battle!.level));
-        makePauseButton('menu', 198, 'HOME', 'MAIN MENU', 0x1a2822, 0xd8dfd3, () => this.showMenu());
-        const hint = text(frame, 'ESC RESUME    ·    R RESTART    ·    H HOME', 0, 166, 10, 0x75877a, 540); hint.fontFamily = 'Consolas';
-        this.pageButton(this.overlay, 'sound', this.audio.muted ? 'SOUND OFF' : 'SOUND ON', this.w - this.inset.right - 56, this.inset.top + 22, 112, 44, 0x17231e, 0x607267, 0xaebcaf, 13, 1, () => { this.audio.toggle(); this.showPause(); });
+        if (this.battle?.result) return;
+        this.paused = true; this.resetInput(); this.router.joystickEnabled = false; this.overlay?.destroy();
+        this.overlay = node(this.content, 'PauseOverlay'); this.targets = []; rect(this.overlay.addComponent(Graphics), 0, 0, this.w, this.h, 0x020604, 214);
+        const scale = Math.min(1, (this.w - this.inset.left - this.inset.right - 20) / 560, (this.h - this.inset.top - this.inset.bottom - 20) / 700);
+        const f = node(this.overlay, 'PauseFrame', this.w / 2, this.h / 2); f.setScale(scale, scale, 1);
+        const plate = this.box(f, 'Frame', 0, 0, 560, 700, 0x0e1713, 0xd49a45, 190); rect(plate.getComponent(Graphics)!, -280, -350, 10, 700, 0xd49a45);
+        this.menuTrackedText(f, 'TACTICAL HOLD', -220, -270, 12, 0xd6a24f, 3);
+        this.menuText(f, 'PAUSED', -225, -205, 62, 0xdce3d4, 450, 'Impact', true, true);
+        const b = this.battle!, label = text(f, `SECTOR ${String(b.level).padStart(2,'0')}  /  ${LEVELS[b.level - 1].name}`, 0, -130, 16, 0x9cad9f, 480); label.fontFamily = 'Consolas';
+        text(f, 'Combat paused. Choose your next action.', 0, -80, 17, 0xaebcaf, 490);
+        this.pageButton(f, 'resume', 'CONTINUE', 0, 0, 420, 86, 0xd49a45, 0xe2c07a, 0x111713, 25, scale, () => this.resume(), 'Impact');
+        this.pageButton(f, 'retry', 'RESTART', 0, 105, 420, 86, 0x40574b, 0xe2c07a, 0xe1e7da, 25, scale, () => this.startBattle(this.battle!.level), 'Impact');
+        this.pageButton(f, 'menu', 'MAIN MENU', 0, 210, 420, 86, 0x1a2822, 0xe2c07a, 0xd8dfd3, 25, scale, () => this.showMenu(), 'Impact');
+        this.pageButton(this.overlay, 'sound', this.audio.muted ? 'SOUND OFF' : 'SOUND ON', this.inset.left + 65, this.inset.top + 30, 130, 58, 0x17231e, 0x607267, 0xaebcaf, 15, 1, () => { this.audio.toggle(); this.showPause(); });
         this.commit();
     }
     private resume(): void { if (this.suspended)
         return; this.overlay?.destroy(); this.overlay = undefined; this.paused = false; this.resetInput(); this.createHud(); }
     private showResult(result: Settlement): void {
-        if (result.won) {
-            this.showVictory(result);
-            return;
-        }
-        this.resultShown = true;
-        this.paused = true;
-        this.resetInput();
-        this.router.joystickEnabled = false;
-        this.overlay?.destroy();
-        this.overlay = panel(this.content, this.w / 2, this.h / 2, this.w, this.h, 0x0b110e);
-        this.targets = [];
-        text(this.overlay, result.won ? 'SECTOR SECURED' : 'TANK DESTROYED', 0, -180, 44, result.won ? 0xe7c477 : 0xe18461);
-        text(this.overlay, result.won ? '* '.repeat(result.stars) : 'REGROUP AND REDEPLOY', 0, -115, 30, 0xe7c477);
-        text(this.overlay, `SCORE ${result.score}    COINS +${result.coins}    TIME ${Math.round(result.elapsed)}s`, 0, -40, 23, 0xc3d1b8);
-        text(this.overlay, `SECTOR ${result.level} / 50   BEST ${result.best}`, 0, 2, 17, 0x8da784);
-        this.button(this.overlay, 'continue', result.won && result.level < 50 ? 'NEXT SECTOR' : 'RETRY SECTOR', 0, 90, 340, 64, () => this.startBattle(result.won && result.level < 50 ? result.level + 1 : result.level));
-        this.button(this.overlay, 'results-menu', 'MAIN MENU', 0, 180, 340, 55, () => this.showMenu());
-        this.commit();
-        this.audio.play(result.won ? 'victory' : 'defeat');
+        if (result.won) { this.showVictory(result); return; }
+        const first = !this.resultShown; this.resultShown = true; this.paused = true; this.resetInput(); this.router.joystickEnabled = false; this.overlay?.destroy();
+        this.overlay = node(this.content, 'DefeatOverlay'); rect(this.overlay.addComponent(Graphics), 0, 0, this.w, this.h, 0x0b110e); this.targets = [];
+        const cx = this.w / 2, cy = this.h / 2;
+        text(this.overlay, 'TANK DESTROYED', cx, cy - 250, 43, 0xe18461, this.w - 60).fontFamily = 'Impact';
+        text(this.overlay, 'REGROUP AND REDEPLOY', cx, cy - 180, 22, 0xe7c477, this.w - 60);
+        text(this.overlay, `SCORE ${result.score}    COINS +${result.coins}`, cx, cy - 95, 22, 0xc3d1b8, this.w - 60);
+        text(this.overlay, `SECTOR ${result.level}   BEST ${result.best}`, cx, cy - 50, 18, 0x8da784, this.w - 60);
+        this.pageButton(this.overlay, 'continue', 'RETRY SECTOR', cx, cy + 70, Math.min(460, this.w - 70), 80, 0xd49a45, 0xe2c07a, 0x111713, 24, 1, () => this.startBattle(result.level), 'Impact');
+        this.pageButton(this.overlay, 'results-menu', 'MAIN MENU', cx, cy + 170, Math.min(460, this.w - 70), 80, 0x34483e, 0x82988a, 0xd9e0d3, 24, 1, () => this.showMenu(), 'Impact');
+        this.commit(); if (first) this.audio.play('defeat');
     }
     private showVictory(result: Settlement): void {
-        const firstDisplay = !this.resultShown;
-        this.resultShown = true;
-        this.paused = true;
-        this.resetInput();
-        this.router.joystickEnabled = false;
-        this.overlay?.destroy();
-        this.overlay = node(this.content, 'VictoryOverlay');
-        this.targets = [];
-        const finalLevel = result.level >= LEVELS.length;
-        const marginX = this.inset.left + this.inset.right;
-        const marginY = this.inset.top + this.inset.bottom;
-        const scale = Math.min(1, (this.w - marginX) / (finalLevel ? 760 : 780), (this.h - marginY) / (finalLevel ? 628 : 520));
-        const centerX = this.inset.left + (this.w - marginX) / 2;
-        const centerY = this.inset.top + (this.h - marginY) / 2;
-        const backdrop = this.overlay.addComponent(Graphics);
-        if (finalLevel) {
-            for (let y = 0; y < this.h; y += 4) {
-                const t = y / Math.max(this.h, MAP_HEIGHT);
-                const mix = (a: number, b: number) => Math.round(a + (b - a) * t);
-                rect(backdrop, 0, y, this.w, Math.min(4, this.h - y), (mix(24, 7) << 16) | (mix(37, 11) << 8) | mix(29, 9));
-            }
-            for (let x = -MAP_HEIGHT; x < this.w; x += 44) line(backdrop, x, 0, x + MAP_HEIGHT, MAP_HEIGHT, 0x8da18f, 1, 26);
-        } else {
-            rect(backdrop, 0, 0, this.w, this.h, 0x030705, 209);
-        }
-        const frame = node(this.overlay, 'VictoryFrame', centerX, centerY);
-        frame.setScale(scale, scale, 1);
-        if (!finalLevel) {
-            const g = frame.addComponent(Graphics);
-            rect(g, -380, -250, 760, 500, 0x101914, 250);
-            g.strokeColor = color(0xd59b45, 199); g.lineWidth = 3; g.rect(-380, -250, 760, 500); g.stroke();
-            rect(g, -375, -250, 10, 500, 0xd59b45, 242);
-        }
-        const titleY = finalLevel ? -219 : -190;
-        const title = text(frame, 'SECTOR CLEARED', 0, titleY, finalLevel ? 72 : 52, 0xdce3d3, 710);
-        title.fontFamily = 'Impact'; title.isBold = true;
-        const outline = title.node.addComponent(LabelOutline); outline.color = color(0x080c0a); outline.width = finalLevel ? 7 : 6;
-        const level = LEVELS[result.level - 1];
-        const subtitle = text(frame, `${String(result.level).padStart(2, '0')}  /  ${level.name}`, 0, finalLevel ? -140 : -132, finalLevel ? 15 : 14, 0xd8a14e, 680);
-        subtitle.fontFamily = 'Consolas';
-        const count = clamp(Math.floor(result.stars), 0, 3);
-        const stars = Array.from({ length: 3 }, (_, index) => index < count ? '★' : '☆').join('  ');
-        const starLabel = text(frame, stars, 0, finalLevel ? -78 : -78, finalLevel ? 52 : 44, 0xffd05c, 420);
-        starLabel.fontFamily = 'Georgia';
-        const starOutline = starLabel.node.addComponent(LabelOutline); starOutline.color = color(0x5b3d13); starOutline.width = 3;
-        const statsY = finalLevel ? 22 : 20;
-        const statsCard = this.box(frame, 'VictoryStats', 0, statsY, 620, finalLevel ? 112 : 104, 0x0a110e, 0x788b7b, 89);
-        const stats = [
-            { x: -220, label: 'SCORE', value: String(result.score).padStart(6, '0') },
-            { x: -72, label: 'BEST', value: String(result.best).padStart(6, '0') },
-            { x: 82, label: 'TIME', value: `${result.elapsed.toFixed(1)}s` },
-            { x: 228, label: 'COINS', value: `+${result.coins}` }
-        ];
-        for (const stat of stats) {
-            const label = text(statsCard, stat.label, stat.x, -22, 11, 0x7f9183, 130); label.fontFamily = 'Consolas';
-            const value = text(statsCard, stat.value, stat.x, 17, finalLevel ? 25 : 24, 0xdce3d3, 140); value.fontFamily = 'Impact';
-        }
-        if (!finalLevel) {
-            const next = LEVELS[result.level];
-            const nextText = text(frame, `NEXT SECTOR ${String(next.id).padStart(2, '0')}  /  ${next.name}`, 0, 102, 12, 0x9fb0a1, 650);
-            nextText.fontFamily = 'Consolas';
-        }
-        const buttonY = finalLevel ? 161 : 174;
-        const leftX = finalLevel ? -190 : -145, rightX = finalLevel ? 130 : 145;
-        this.pageButton(frame, 'retry-sector', 'RETRY SECTOR', leftX, buttonY, 260, 62, 0x50645a, 0xe2c07a, 0x101713, 23, scale, () => this.startBattle(result.level), 'Impact');
-        this.pageButton(frame, 'next-sector', finalLevel ? 'RETURN TO HQ' : 'NEXT SECTOR', rightX, buttonY, 260, 62, 0xd99b44, 0xe2c07a, 0x101713, 23, scale, () => finalLevel ? this.showMenu() : this.startBattle(result.level + 1), 'Impact');
-        if (finalLevel) {
-            const caption = text(frame, 'CAMPAIGN COMPLETE', 0, 241, 11, 0x76867a, 500); caption.fontFamily = 'Consolas';
-        }
-        this.commit();
-        if (firstDisplay) this.audio.play('victory');
+        const first = !this.resultShown; this.resultShown = true; this.paused = true; this.resetInput(); this.router.joystickEnabled = false; this.overlay?.destroy();
+        this.overlay = node(this.content, 'VictoryOverlay'); this.targets = []; rect(this.overlay.addComponent(Graphics), 0, 0, this.w, this.h, 0x030705, 215);
+        const scale = Math.min(1, (this.w - this.inset.left - this.inset.right - 20) / 570, (this.h - this.inset.top - this.inset.bottom - 20) / 760);
+        const f = node(this.overlay, 'VictoryFrame', this.w / 2, this.h / 2); f.setScale(scale, scale, 1);
+        const plate = this.box(f, 'Frame', 0, 0, 570, 760, 0x101914, 0xd59b45, 220); rect(plate.getComponent(Graphics)!, -285, -380, 10, 760, 0xd59b45);
+        text(f, 'SECTOR CLEARED', 0, -292, 45, 0xdce3d3, 510).fontFamily = 'Impact';
+        text(f, `${String(result.level).padStart(2,'0')}  /  ${LEVELS[result.level - 1].name}`, 0, -225, 17, 0xd8a14e, 500).fontFamily = 'Consolas';
+        const count = clamp(Math.floor(result.stars), 0, 3); text(f, Array.from({length:3}, (_, i) => i < count ? '★' : '☆').join('  '), 0, -155, 48, 0xffd05c, 400).fontFamily = 'Georgia';
+        const stats = [{ label:'SCORE', value:String(result.score).padStart(6,'0') }, { label:'BEST', value:String(result.best).padStart(6,'0') }, { label:'TIME', value:`${result.elapsed.toFixed(1)}s` }, { label:'COINS', value:`+${result.coins}` }];
+        this.box(f, 'VictoryStats', 0, -40, 480, 160, 0x0a110e, 0x788b7b, 89);
+        stats.forEach((stat, i) => { const x = i % 2 ? 115 : -115, y = i < 2 ? -80 : -10; text(f, stat.label, x, y, 15, 0x7f9183, 180).fontFamily = 'Consolas'; text(f, stat.value, x, y + 30, 26, 0xdce3d3, 180).fontFamily = 'Impact'; });
+        const final = result.level >= LEVELS.length;
+        text(f, final ? 'CAMPAIGN COMPLETE' : `NEXT SECTOR ${String(result.level + 1).padStart(2,'0')} / ${LEVELS[result.level].name}`, 0, 100, 16, 0x9fb0a1, 500).fontFamily = 'Consolas';
+        this.pageButton(f, 'next-sector', final ? 'RETURN TO HQ' : 'NEXT SECTOR', 0, 185, 440, 80, 0xd99b44, 0xe2c07a, 0x101713, 24, scale, () => final ? this.showMenu() : this.startBattle(result.level + 1), 'Impact');
+        this.pageButton(f, 'retry-sector', 'RETRY SECTOR', 0, 285, 440, 80, 0x50645a, 0xe2c07a, 0x101713, 24, scale, () => this.startBattle(result.level), 'Impact');
+        this.commit(); if (first) this.audio.play('victory');
     }
     update(dt: number): void {
         if (this.page !== 'battle' || !this.battle || this.suspended)

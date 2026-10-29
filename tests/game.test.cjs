@@ -40,13 +40,13 @@ const fs=require('node:fs'),path=require('node:path');
 const {verifyPackage}=require('../tools/verify-tiktok.cjs');
 const fixture=path.resolve(__dirname,'../temp/package-verifier-fixture');fs.mkdirSync(fixture,{recursive:true});
 const write=(name,value)=>fs.writeFileSync(path.join(fixture,name),JSON.stringify(value));
-function resetPackage(){fs.writeFileSync(path.join(fixture,'game.js'),'// package verifier test fixture');write('game.json',{deviceOrientation:'landscape'});write('project.config.json',{appid:'fixture-123456'});}
-test('TikTok verifier accepts a small landscape package',()=>{resetPackage();assert.equal(verifyPackage(fixture).orientation,'landscape');});
-test('TikTok verifier rejects portrait orientation',()=>{resetPackage();write('game.json',{deviceOrientation:'portrait'});assert.throws(()=>verifyPackage(fixture),/landscape/);});
-test('TikTok verifier rejects uppercase subPackages',()=>{resetPackage();write('game.json',{deviceOrientation:'landscape',subPackages:[]});assert.throws(()=>verifyPackage(fixture),/lowercase/);});
-test('TikTok verifier rejects escaping subpackage paths',()=>{resetPackage();write('game.json',{deviceOrientation:'landscape',subpackages:[{name:'invalid',root:'../'}]});assert.throws(()=>verifyPackage(fixture),/path/);});
+function resetPackage(){fs.writeFileSync(path.join(fixture,'game.js'),'// package verifier test fixture');write('game.json',{deviceOrientation:'portrait'});write('project.config.json',{appid:'fixture-123456'});}
+test('TikTok verifier accepts a small portrait package',()=>{resetPackage();assert.equal(verifyPackage(fixture).orientation,'portrait');});
+test('TikTok verifier rejects landscape orientation',()=>{resetPackage();write('game.json',{deviceOrientation:'landscape'});assert.throws(()=>verifyPackage(fixture),/portrait/);});
+test('TikTok verifier rejects uppercase subPackages',()=>{resetPackage();write('game.json',{deviceOrientation:'portrait',subPackages:[]});assert.throws(()=>verifyPackage(fixture),/lowercase/);});
+test('TikTok verifier rejects escaping subpackage paths',()=>{resetPackage();write('game.json',{deviceOrientation:'portrait',subpackages:[{name:'invalid',root:'../'}]});assert.throws(()=>verifyPackage(fixture),/path/);});
 test('TikTok verifier rejects placeholder App IDs',()=>{resetPackage();write('project.config.json',{appid:'testappId'});assert.throws(()=>verifyPackage(fixture),/App ID/);});
-test('TikTok verifier separates main package and audio subpackage',()=>{resetPackage();fs.mkdirSync(path.join(fixture,'audio'),{recursive:true});fs.writeFileSync(path.join(fixture,'audio/test.wav'),'fixture');write('game.json',{deviceOrientation:'landscape',subpackages:[{name:'audio',root:'audio'}]});const report=verifyPackage(fixture);assert.equal(report.totalBytes-report.mainBytes,7);});
+test('TikTok verifier separates main package and audio subpackage',()=>{resetPackage();fs.mkdirSync(path.join(fixture,'audio'),{recursive:true});fs.writeFileSync(path.join(fixture,'audio/test.wav'),'fixture');write('game.json',{deviceOrientation:'portrait',subpackages:[{name:'audio',root:'audio'}]});const report=verifyPackage(fixture);assert.equal(report.totalBytes-report.mainBytes,7);});
 test('TikTok verifier rejects main packages over 4 MiB',()=>{resetPackage();const file=path.join(fixture,'game.js');fs.truncateSync(file,4*1048576+1);assert.throws(()=>verifyPackage(fixture),/main package exceeds/);resetPackage();});
 const vm=require('node:vm');const runtime=fs.readFileSync(path.join(__dirname,'../tools/tiktok-runtime.js'),'utf8');
 test('TikTok bridge maps canonical API into distinct GameGlobal',()=>{const api={};const sandbox={TTMinis:{game:api},GameGlobal:{}};vm.runInNewContext(runtime,sandbox);assert.equal(sandbox.tt,api);assert.equal(sandbox.GameGlobal.tt,api);});

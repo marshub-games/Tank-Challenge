@@ -3,7 +3,7 @@ function verifyPackage(dir){
  const root=path.resolve(dir);const read=name=>JSON.parse(fs.readFileSync(path.join(root,name),'utf8').replace(/^\uFEFF/,''));
  for(const name of ['game.js','game.json','project.config.json'])if(!fs.existsSync(path.join(root,name)))throw new Error('Missing '+name);
  const game=read('game.json'),project=read('project.config.json');
- if(game.deviceOrientation!=='landscape')throw new Error('game.json deviceOrientation must be landscape.');
+ if(game.deviceOrientation!=='portrait')throw new Error('game.json deviceOrientation must be portrait.');
  if(!project.appid||/testapp|replace|your[-_ ]|<|>/i.test(project.appid))throw new Error('A real TikTok App ID is required.');
  if(game.subPackages)throw new Error('Use lowercase subpackages for TikTok.');
  const packages=game.subpackages||[];const names=new Set(),roots=new Set();
@@ -17,7 +17,7 @@ function verifyPackage(dir){
  const totalBytes=files.reduce((n,f)=>n+f.bytes,0),mainBytes=files.filter(f=>!sizes.some(s=>f.path.startsWith(s.root.replaceAll('\\','/').replace(/\/$/,'')+'/'))).reduce((n,f)=>n+f.bytes,0);
  if(totalBytes>30*1048576)throw new Error('TikTok non-Unity total exceeds 30 MiB.');if(mainBytes>4*1048576)throw new Error('TikTok main package exceeds 4 MiB. Configure resources as a subpackage and crop unused engine modules.');
  for(const item of sizes)if(item.independent&&item.bytes>4*1048576)throw new Error('Independent subpackage exceeds 4 MiB: '+item.name);
- return {orientation:'landscape',totalBytes,mainBytes,subpackages:sizes,fileCount:files.length,validatedAt:new Date().toISOString(),validation:'Static package checks; DevTool and real-device validation required'};
+ return {orientation:'portrait',totalBytes,mainBytes,subpackages:sizes,fileCount:files.length,validatedAt:new Date().toISOString(),validation:'Static package checks; DevTool and real-device validation required'};
 }
 module.exports={verifyPackage};
 if(require.main===module)console.log(JSON.stringify(verifyPackage(process.argv[2]||path.resolve(__dirname,'../build/tiktok-mini-game')),null,2));

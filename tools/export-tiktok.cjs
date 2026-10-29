@@ -15,7 +15,7 @@ if(fs.existsSync(output)){
  const backup=output+'.previous-'+Date.now();if(!backup.startsWith(buildRoot))throw new Error('Invalid backup path');fs.renameSync(output,backup);console.log('Previous export kept at '+backup);
 }
 fs.cpSync(source,output,{recursive:true,filter:file=>{if(fs.lstatSync(file).isSymbolicLink())throw new Error('Symbolic links are not allowed in a game package');return !file.endsWith('.map')&&!['.DS_Store','project.private.config.json'].includes(path.basename(file));}});
-const gameConfig=readJson(path.join(output,'game.json'));gameConfig.deviceOrientation='landscape';
+const gameConfig=readJson(path.join(output,'game.json'));gameConfig.deviceOrientation='portrait';
 if(gameConfig.subPackages){if(gameConfig.subpackages)throw new Error('Both subPackages and subpackages exist; normalize the base config first.');gameConfig.subpackages=gameConfig.subPackages;delete gameConfig.subPackages;}
 const projectConfig={appid:config.appId.trim(),projectname:config.projectName||'Iron Vector',setting:{urlCheck:true,es6:false,minified:true}};
 fs.writeFileSync(path.join(output,'game.json'),JSON.stringify(gameConfig,null,2)+'\n');

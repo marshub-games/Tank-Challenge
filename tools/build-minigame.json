@@ -10,10 +10,10 @@
       "uuid": "b3d1e4a6-7098-49bf-b987-99d8c70745e1"
     }
   ],
-  "orientation": "landscape",
+  "orientation": "portrait",
   "packages": {
     "bytedance-mini-game": {
-      "orientation": "landscape",
+      "orientation": "portrait",
       "appid": "",
       "remoteServerAddress": "",
       "startSceneAssetBundle": true

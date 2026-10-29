@@ -36,3 +36,16 @@ export function launchLevel(): number | undefined { try {
 catch {
     return undefined;
 } }
+
+// A clockwise portrait scene rendered on a landscape surface maps its top to
+// the physical right edge. Rotate the safe-area margins along with the scene.
+export function portraitSafeInsetsOnLandscape(width: number, height: number): { left: number; right: number; top: number; bottom: number } {
+    try {
+        const api = miniGame(), info = api?.getWindowInfo?.() ?? api?.getSystemInfoSync?.();
+        const a = info?.safeArea, w = info?.windowWidth ?? info?.screenWidth, h = info?.windowHeight ?? info?.screenHeight;
+        if (a && w > h && h > 0 && [a.left, a.right, a.top, a.bottom].every(Number.isFinite))
+            return { left: Math.max(20, a.top / h * width), right: Math.max(20, (h - a.bottom) / h * width), top: Math.max(8, (w - a.right) / w * height), bottom: Math.max(14, a.left / w * height) };
+    } catch { /* Use the Cocos safe-area rectangle below. */ }
+    const safe = sys.getSafeAreaRect(), visible = view.getVisibleSize();
+    return { left: Math.max(20, visible.height - safe.y - safe.height), right: Math.max(20, safe.y), top: Math.max(8, visible.width - safe.x - safe.width), bottom: Math.max(14, safe.x) };
+}

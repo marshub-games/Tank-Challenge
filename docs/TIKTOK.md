@@ -6,7 +6,7 @@
 
 - 引擎：Cocos Creator 3.8.8。
 - 入口：`db://assets/scenes/Main.scene`。
-- 设计尺寸：1152 × 648，Landscape。
+- 设计尺寸：648 × 1152，Portrait。
 - Cocos 构建配置：`tools/build-minigame.json`。
 - App ID / Client Key：稍后填到 `tiktok.config.json`；Client Secret 不放在客户端。
 - 游戏存储优先调用 `TTMinis.game`，兼容 `tt` / `wx`，网页预览使用 `sys.localStorage`。后台事件暂停战斗并释放输入。
@@ -25,12 +25,12 @@ npm run export:tiktok
 npm run verify:tiktok
 ```
 
-`build/tiktok-mini-game` 是候选发布包。`tools/export-tiktok.cjs` 保留 Cocos 引擎和启动代码，处理 TikTok 横屏配置、项目标识、分包字段及 `TTMinis.game` / `tt` 命名空间。Client Key 留在本地开发配置中，按 DevTool 提示输入。不要手工改生成目录里的业务代码。
+`build/tiktok-mini-game` 是候选发布包。`tools/export-tiktok.cjs` 保留 Cocos 引擎和启动代码，处理 TikTok 竖屏配置、项目标识、分包字段及 `TTMinis.game` / `tt` 命名空间。Client Key 留在本地开发配置中，按 DevTool 提示输入。不要手工改生成目录里的业务代码。
 
 导出会拒绝空 App ID / Client Key，并检查：
 
 - `game.js`、`game.json`、`project.config.json` 存在。
-- `deviceOrientation` 为 `landscape`。
+- `deviceOrientation` 为 `portrait`。
 - 使用小写 `subpackages`，所有分包根目录实际存在。
 - 当前非 Unity 包总大小 ≤ 30 MiB，主包 ≤ 4 MiB，独立分包分别 ≤ 4 MiB。
 
@@ -70,8 +70,8 @@ ttmg dev
 | 从按钮拖出后松手 | 不产生普通点击 |
 | 系统取消触摸、切后台、锁屏 | 释放所有输入，暂停战斗 |
 | 返回前台、点击继续 | 不恢复旧手指或旧按键 |
-| 16:9、宽屏、平板与刘海屏 | 控件可点击且不超出安全区 |
-| 竖屏进入、横竖屏切换 | 始终显示横向游戏画面，切换后重新触摸并检查按钮、摇杆与安全区 |
+| 竖屏手机、平板与刘海屏 | 控件可点击且不超出安全区 |
+| 竖屏进入、横竖屏切换 | 始终显示竖向游戏画面，切换后重新触摸并检查按钮、摇杆与安全区 |
 
 ## 官方资料
 

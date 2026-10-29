@@ -2,10 +2,10 @@
   "__version__": "1.0.6",
   "general": {
     "designResolution": {
-      "width": 1152,
-      "height": 648,
-      "fitWidth": false,
-      "fitHeight": true
+      "width": 648,
+      "height": 1152,
+      "fitWidth": true,
+      "fitHeight": false
     }
   }
 }

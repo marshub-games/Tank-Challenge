@@ -10,11 +10,11 @@
       "uuid": "b3d1e4a6-7098-49bf-b987-99d8c70745e1"
     }
   ],
-  "orientation": "landscape",
-  "webOrientation": "landscape",
+  "orientation": "portrait",
+  "webOrientation": "portrait",
   "packages": {
     "web-mobile": {
-      "orientation": "landscape"
+      "orientation": "portrait"
     }
   },
   "replaceSplashScreen": true,

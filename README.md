@@ -24,9 +24,9 @@ npm run build:base
 
 默认 Creator 路径为 `C:\ProgramData\cocos\editors\Creator\3.8.8\CocosCreator.exe`；其他安装位置设置 `COCOS_CREATOR`。构建只在 Creator 返回成功码 36 时报告成功。启动失败时请在桌面 Creator 的构建面板加载 `tools/build-web.json` 或 `tools/build-minigame.json`，构建相同配置。
 
-## 横屏与触摸
+## 竖屏与触摸
 
-- 设计分辨率 1152 × 648，小游戏包请求横屏，宽屏扩展视野；如果宿主仍提供竖向画布，游戏画面自动旋转为横向，触控与安全区同步适配。
+- 设计分辨率 648 × 1152，小游戏包请求竖屏，长屏扩展视野；如果宿主仍提供横向画布，游戏画面旋转为竖向，触控坐标同步适配。
 - 左下方浮动摇杆带死区、半径限制；按下时以手指位置为中心，轻点不产生位移。仅接受最先占用的触摸 ID。
 - 开火、技能、暂停与菜单先命中独立区域；摇杆和开火分别跟踪手指，第三根手指不能抢占。
 - 普通按钮在原触摸抬起、仍位于按钮内且拖动不超过阈值时点击；开火支持长按。取消事件不会点击。
@@ -37,7 +37,7 @@ npm run build:base
 
 1. 构建 Cocos 的 `bytedance-mini-game` 基础包到 `build/tiktok-base`（`npm run build:base`）。该基础平台用于 TikTok 兼容适配，正式包按 TikTok 的配置导出。
 2. 复制 `tiktok.config.example.json` 为 `tiktok.config.json`，补填 TikTok **App ID / Client Key**；不用填写 Client Secret。
-3. 执行 `npm run export:tiktok`。产物为 `build/tiktok-mini-game`。导出工具设置 `deviceOrientation: landscape`、规范小写 `subpackages`、写入项目 App ID 并检查包体。之前的导出保留为同目录备份。
+3. 执行 `npm run export:tiktok`。产物为 `build/tiktok-mini-game`。导出工具设置 `deviceOrientation: portrait`、规范小写 `subpackages`、写入项目 App ID 并检查包体。之前的导出保留为同目录备份。
 4. 执行 `npm run verify:tiktok`。静态检查通过后，在导出目录运行 `ttmg dev`，按提示填写 Client Key，进行 DevTool 和 TikTok 真机验证。
 
 详细步骤与验证范围见 [docs/TIKTOK.md](docs/TIKTOK.md)。App ID、Client Key 按用户要求稍后填写；当前不包含广告、内购或登录服务。原浏览器存档不会自动转移到另一运行环境。

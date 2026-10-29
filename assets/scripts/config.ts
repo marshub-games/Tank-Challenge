@@ -1,5 +1,5 @@
-export const GAME_WIDTH = 1152;
-export const GAME_HEIGHT = 648;
+export const GAME_WIDTH = 648;
+export const GAME_HEIGHT = 1152;
 export const TILE_SIZE = 64;
 export const MAP_COLS = 36;
 export const MAP_ROWS = 18;
