@@ -1,4 +1,5 @@
 import { Node, AudioClip, AudioSource, resources } from 'cc';
+import { storage } from './Storage';
 export class AudioDirector {
     private music: AudioSource;
     private sfx: AudioSource;
@@ -7,7 +8,7 @@ export class AudioDirector {
     private last = new Map<string, number>();
     private desired = '';
     private unlocked = false;
-    muted = false;
+    muted = storage.getItem('iron-vector-muted') === '1';
     private disposed = false;
     constructor(node: Node) { this.music = node.addComponent(AudioSource); this.sfx = node.addComponent(AudioSource); this.music.loop = true; this.music.volume = 0.22; }
     unlock(): void { if (this.unlocked)
@@ -31,9 +32,12 @@ export class AudioDirector {
     pause(): void { this.music.pause(); }
     resume(): void { if (!this.muted && this.unlocked)
         this.playMusic(this.desired); }
-    toggle(): boolean { this.muted = !this.muted; if (this.muted)
-        this.music.stop();
-    else
-        this.resume(); return this.muted; }
+    toggle(): boolean {
+        this.muted = !this.muted;
+        storage.setItem('iron-vector-muted', this.muted ? '1' : '0');
+        if (this.muted) { this.music.stop(); this.sfx.stop(); }
+        else this.resume();
+        return this.muted;
+    }
     destroy(): void { this.disposed = true; this.music.stop(); this.sfx.stop(); }
 }

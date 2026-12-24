@@ -1,3 +1,4 @@
+import { t } from '../platform/Language';
 import { Node, UITransform, Graphics, Color, Label, Layers } from 'cc';
 export const color = (hex: number, alpha = 255): Color => new Color(hex >> 16 & 255, hex >> 8 & 255, hex & 255, alpha);
 export function node(parent: Node, name: string, x = 0, y = 0, w = 0, h = 0): Node {
@@ -16,7 +17,7 @@ export function circle(g: Graphics, x: number, y: number, r: number, hex: number
 export function line(g: Graphics, x: number, y: number, bx: number, by: number, hex: number, width = 1, alpha = 255): void { g.strokeColor = color(hex, alpha); g.lineWidth = width; g.moveTo(x, -y); g.lineTo(bx, -by); g.stroke(); }
 export function ring(g: Graphics, x: number, y: number, r: number, hex: number, width = 2, alpha = 255): void { g.strokeColor = color(hex, alpha); g.lineWidth = width; g.circle(x, -y, r); g.stroke(); }
 export function panel(parent: Node, x: number, y: number, w: number, h: number, fill = 0x17231e, border = 0x3b4c40): Node { const n = node(parent, 'Panel', x, y, w, h); const g = n.addComponent(Graphics); rect(g, -w / 2, -h / 2, w, h, fill, 255, 8); g.strokeColor = color(border); g.lineWidth = 1; g.roundRect(-w / 2, -h / 2, w, h, 8); g.stroke(); return n; }
-export function text(parent: Node, value: string, x: number, y: number, size = 20, hex = 0xdde4d5, width = 800): Label { const n = node(parent, 'Text', x, y, width, size * 1.5); const l = n.addComponent(Label); l.string = value; l.fontSize = size; l.lineHeight = size * 1.35; l.color = color(hex); l.fontFamily = 'Arial'; l.enableWrapText = false; l.overflow = Label.Overflow.SHRINK; return l; }
+export function text(parent: Node, value: string, x: number, y: number, size = 20, hex = 0xdde4d5, width = 800): Label { const n = node(parent, 'Text', x, y, width, size * 1.5); const l = n.addComponent(Label); l.string = t(value); l.fontSize = size; l.lineHeight = size * 1.35; l.color = color(hex); l.fontFamily = 'Arial'; l.enableWrapText = false; l.overflow = Label.Overflow.SHRINK; return l; }
 export function drawTank(g: Graphics, body = 0x789270, accent = 0xc8d5a0): void {
     rect(g, -22, -24, 12, 48, 0x111713, 255, 4);
     rect(g, 10, -24, 12, 48, 0x111713, 255, 4);

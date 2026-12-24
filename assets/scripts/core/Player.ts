@@ -5,6 +5,7 @@ import { getCombatProfile, getGarageState } from '../data/garage';
 import { POWER_UPS, PowerUpType } from '../data/items';
 import { Tank } from './Tank';
 export class Player extends Tank {
+    readonly loadout = getGarageState().equipped;
     shieldUntil = 0;
     invincibleUntil = 0;
     stealthUntil = 0;
@@ -35,7 +36,7 @@ export class Player extends Tank {
     private readonly buffs = new Map<PowerUpType, number>();
     constructor(scene: CombatEvents, x: number, y: number) {
         super(scene, x, y, 'player', 120, 190);
-        const profile = getCombatProfile(getGarageState().equipped);
+        const profile = getCombatProfile(this.loadout);
         this.maxHealth = profile.health;
         this.health = this.maxHealth;
         this.baseDamage = profile.projectileDamage;

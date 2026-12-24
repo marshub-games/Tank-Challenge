@@ -21,6 +21,7 @@ export interface Wall {
     active: boolean;
 }
 export interface Pickup {
+    supply?: boolean;
     id: number;
     x: number;
     y: number;
@@ -69,6 +70,41 @@ export class Battle {
     }> = [];
     private spawnIndex = 0;
     private pickupId = 1;
+    private nextSupply = 20000;
+    private doubledCoins = 0;
+    supplyBonus = false;
+
+    private spawnSupply(): void {
+        if (this.supplyBonus || this.pickups.some(item => item.active && item.supply)) return;
+        for (let i = 0; i < 12; i++) {
+            const pos = this.navigator.randomWalkableNear(this.player, 5);
+            if (distance(pos, this.player) < 128) continue;
+            const type = randomItem(POWER_UP_LIST.filter(item => item.type !== 'shield')).type;
+            this.pickups.push({ ...pos, type, supply: true, id: this.pickupId++, value: 0, expiresAt: this.now + 18000, active: true });
+            break;
+        }
+    }
+    claimSupplyAfterAd(): boolean {
+        if (!this.supplyBonus || this.result) return false;
+        this.supplyBonus = false;
+        this.player.applyPowerUp('shield', this.now);
+        this.effect(this.player.x, this.player.y, POWER_UPS.shield.color, 35, 'powerup');
+        return true;
+    }
+    get bonusCoins(): number { return this.result ? this.coins - this.doubledCoins : 0; }
+    doubleAfterAd(): boolean {
+        if (!this.result || this.bonusCoins <= 0) return false;
+        addGarageCoins(this.bonusCoins);
+        this.doubledCoins = this.coins;
+        this.result.coins = this.coins + this.doubledCoins;
+        return true;
+    }
+    repairAfterAd(): boolean {
+        const p = this.player;
+        if (this.result || !p.active || !p.hasRepairModule() || p.health >= p.maxHealth || p.repairUsesRemaining <= 0 || p.repairReadyAt <= this.now) return false;
+        p.repairReadyAt = this.now;
+        return this.useSkill('repair');
+    }
     readonly events = { emit: (name: string, ...args: any[]) => { if (name === 'tank-fire')
             this.fire(args[0], args[1]); if (name === 'tank-damaged')
             args[0].flashUntil = this.now + 70; } };
@@ -80,6 +116,7 @@ export class Battle {
             return; const wall = { x: col * 64 + 32, y: row * 64 + 32, col, row, kind, health: kind === 'C' ? 54 : Infinity, active: true }; this.walls.push(wall); this.wallsByCell.set(`${col},${row}`, wall); }));
         const p = this.navigator.nearestWalkable(this.map.playerSpawn);
         this.player = new Player(this, p.x, p.y);
+        this.spawnSupply();
         for (const [type, count] of Object.entries(this.config.enemies))
             for (let i = 0; i < (count ?? 0); i++)
                 this.queue.push(type as EnemyType);
@@ -92,6 +129,7 @@ export class Battle {
             return;
         dt = Math.min(dt, 50);
         this.now += dt;
+        if (this.now >= this.nextSupply) { this.nextSupply = this.now + 20000; this.spawnSupply(); }
         const p = this.player;
         p.refreshBuffs(this.now);
         p.refreshAmmo(this.now);
@@ -272,6 +310,7 @@ export class Battle {
         if (e !== exclude && e.active && distance(e, b) <= b.blastRadius)
             this.damageEnemy(e, b.damage * 0.5); }
     private collect(item: Pickup): void { item.active = false; if (item.type) {
+        if (item.supply) this.supplyBonus = true;
         this.player.applyPowerUp(item.type, this.now);
         this.effect(item.x, item.y, POWER_UPS[item.type].color, 30, 'powerup');
     }
@@ -295,6 +334,16 @@ export class Battle {
         return ok;
     }
     effect(x: number, y: number, color: number, radius: number, sound: string): void { this.effects.push({ x, y, color, radius, born: this.now, sound }); }
+    // Only the rewarded-ad success handler calls this after an explicit completed view.
+    reviveAfterAd(): boolean {
+        if (!this.result || this.result.won || this.player.health > 0) return false;
+        this.result = undefined;
+        this.player.active = true;
+        this.player.health = Math.max(1, Math.ceil(this.player.maxHealth * 0.5));
+        this.player.invincibleUntil = Math.max(this.player.invincibleUntil, this.now + 3000);
+        this.player.setVelocity(0, 0);
+        return true;
+    }
     private finish(won: boolean): void {
         if (won)
             for (const item of this.pickups)
@@ -305,6 +354,6 @@ export class Battle {
         const stars = won ? 1 + Number(this.player.health / this.player.maxHealth >= 0.5) + Number(elapsed <= this.config.parTime) : 0;
         const score = won ? Math.round(this.score + this.player.health * 8 + Math.max(0, this.config.parTime - elapsed) * 12) : this.score;
         const best = won ? saveLevelResult(this.level, score, stars).best : score;
-        this.result = { won, level: this.level, score, stars, coins: this.coins, elapsed, best };
+        this.result = { won, level: this.level, score, stars, coins: this.coins + this.doubledCoins, elapsed, best };
     }
 }

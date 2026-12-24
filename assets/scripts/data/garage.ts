@@ -261,6 +261,16 @@ export const claimRevisitReward = (mission: RevisitMission): boolean => {
     return true;
 };
 export const getAccessory = (slot: EquipmentSlot, id: string): AccessoryConfig => (ACCESSORIES[slot].find((item) => item.id === id) ?? ACCESSORIES[slot][0]);
+export function adEligible(slot: EquipmentSlot, id: string): boolean {
+    return ACCESSORIES[slot].filter(item => item.cost > 0).slice(0, 2).some(item => item.id === id);
+}
+export function unlockAfterAd(slot: EquipmentSlot, id: string): GarageState {
+    const state = getGarageState();
+    if (!adEligible(slot, id) || state.owned[slot].includes(id)) return state;
+    state.owned[slot].push(id);
+    state.equipped[slot] = id;
+    return saveGarageState(state);
+}
 export const purchaseAccessory = (slot: EquipmentSlot, id: string): {
     success: boolean;
     reason?: 'not-found' | 'coins';
