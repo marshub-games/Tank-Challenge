@@ -3,6 +3,10 @@ function verifyPackage(dir){
  const root=path.resolve(dir);const read=name=>JSON.parse(fs.readFileSync(path.join(root,name),'utf8').replace(/^\uFEFF/,''));
  for(const name of ['game.js','game.json','project.config.json'])if(!fs.existsSync(path.join(root,name)))throw new Error('Missing '+name);
  const game=read('game.json'),project=read('project.config.json');
+ const config=fs.readFileSync(path.join(__dirname,'../assets/scripts/platform/AdConfig.ts'),'utf8');
+ const placement=config.match(/INTERSTITIAL_AD_UNIT_ID\s*=\s*['"](ad\d+)['"]/)?.[1];
+ const main=fs.readFileSync(path.join(root,'assets/main/index.js'),'utf8');
+ if(!placement||!main.includes(placement)||!main.includes('createInterstitialAd'))throw new Error('Missing interstitial SDK call or current placement ID. Run npm run build:base and npm run export:tiktok.');
  if(game.deviceOrientation!=='portrait')throw new Error('game.json deviceOrientation must be portrait.');
  if(!project.appid||/testapp|replace|your[-_ ]|<|>/i.test(project.appid))throw new Error('A real TikTok App ID is required.');
  if(game.subPackages)throw new Error('Use lowercase subpackages for TikTok.');

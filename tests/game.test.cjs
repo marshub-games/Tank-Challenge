@@ -27,6 +27,17 @@ test('up without prior down cannot click a new scene',()=>{const {r,clicks}=inpu
 test('garage purchase, equipment stats and persistence',()=>{addGarageCoins(1000);const result=purchaseAccessory('turret','laser');assert(result.success);assert.equal(getGarageState().equipped.turret,'laser');assert.equal(getEquippedProfile().projectileStyle,'laser');assert(getGarageState().coins<1000);});
 test('equipment enforces insufficient funds',()=>{const before=getGarageState().coins;assert.equal(purchaseAccessory('turret','missing').success,false);assert.equal(getGarageState().coins,before);});
 test('every equipment variant produces a valid combat profile',()=>{const base=getGarageState().equipped;const {getCombatProfile}=require('../assets/scripts/data/garage.ts');for(const [slot,items]of Object.entries(ACCESSORIES))for(const item of items){const p=getCombatProfile({...base,[slot]:item.id});assert(p.health>0&&p.fireDelay>0&&p.speed>0&&p.magazineCapacity>0);}});
+test('reload clock restarts on fire and counts each replacement round',()=>{
+ const p=new Battle(1).player, dir=new Vec(0,-1), delay=p.reloadTime;
+ assert.equal(p.getReloadRemaining(0),0);
+ assert(p.shoot(dir,0));assert(p.shoot(dir,delay-1));
+ const start=delay-1;
+ assert.equal(p.getReloadRemaining(start),delay);
+ assert.equal(p.getReloadRemaining(start+delay-1),1);
+ p.refreshAmmo(start+delay);assert.equal(p.currentAmmo,p.magazineCapacity-1);
+ assert.equal(p.getReloadRemaining(start+delay),delay);
+ p.refreshAmmo(start+2*delay);assert.equal(p.currentAmmo,p.magazineCapacity);assert.equal(p.getReloadRemaining(start+2*delay),0);
+});
 test('ammo consumption and round by round reload',()=>{const b=new Battle(1);const p=b.player;assert(p.shoot(new Vec(0,-1),0));assert.equal(p.currentAmmo,p.magazineCapacity-1);assert(!p.shoot(new Vec(0,-1),1));p.refreshAmmo(p.reloadTime);assert.equal(p.currentAmmo,p.magazineCapacity);});
 test('repair limits and cooldown are respected',()=>{const b=new Battle(1);b.player.health-=60;assert(b.useSkill('repair'));assert(!b.useSkill('repair'));assert.equal(b.player.repairUsesRemaining,b.player.repairUses-1);});
 test('temporary buffs expire and restore equipment stats',()=>{const b=new Battle(1),p=b.player;const speed=p.moveSpeed;p.applyPowerUp('speed',0);assert(p.moveSpeed>speed);p.refreshBuffs(10000);assert.equal(p.moveSpeed,speed);});
@@ -40,7 +51,16 @@ const fs=require('node:fs'),path=require('node:path');
 const {verifyPackage}=require('../tools/verify-tiktok.cjs');
 const fixture=path.resolve(__dirname,'../temp/package-verifier-fixture');fs.mkdirSync(fixture,{recursive:true});
 const write=(name,value)=>fs.writeFileSync(path.join(fixture,name),JSON.stringify(value));
-function resetPackage(){fs.writeFileSync(path.join(fixture,'game.js'),'// package verifier test fixture');write('game.json',{deviceOrientation:'portrait'});write('project.config.json',{appid:'fixture-123456'});}
+function resetPackage(){
+ fs.writeFileSync(path.join(fixture,'game.js'),'// package verifier test fixture');
+ write('game.json',{deviceOrientation:'portrait'});write('project.config.json',{appid:'fixture-123456'});
+ fs.mkdirSync(path.join(fixture,'assets/main'),{recursive:true});
+ const {INTERSTITIAL_AD_UNIT_ID}=require('../assets/scripts/platform/AdConfig.ts');
+ fs.writeFileSync(path.join(fixture,'assets/main/index.js'),`game.createInterstitialAd({adUnitId:'${INTERSTITIAL_AD_UNIT_ID}'})`);
+}
+test('TikTok verifier rejects an old rewarded-only bundle',()=>{
+ resetPackage();write('assets/main/index.js','createRewardedVideoAd');assert.throws(()=>verifyPackage(fixture),/Missing interstitial/);
+});
 test('TikTok verifier accepts a small portrait package',()=>{resetPackage();assert.equal(verifyPackage(fixture).orientation,'portrait');});
 test('TikTok verifier rejects landscape orientation',()=>{resetPackage();write('game.json',{deviceOrientation:'landscape'});assert.throws(()=>verifyPackage(fixture),/portrait/);});
 test('TikTok verifier rejects uppercase subPackages',()=>{resetPackage();write('game.json',{deviceOrientation:'portrait',subPackages:[]});assert.throws(()=>verifyPackage(fixture),/lowercase/);});
@@ -74,5 +94,107 @@ test('revisit rewards require login and a positive platform result and are grant
  assert.equal(getGarageState().coins,before+200);assert.equal(getGarageState().revisitRewards.shortcut,true);assert.equal(notices.length,2);
  addGarageCoins(1);assert.deepEqual(getGarageState().revisitRewards,{sidebar:true,shortcut:true});
  rewards.refresh();assert.equal(getGarageState().coins,before+201);rewards.dispose();
+});
+test('16 ad unlocks persist without charging coins or unlocking premium-only items',()=>{
+ const {adEligible,unlockAfterAd}=require('../assets/scripts/data/garage.ts');
+ const before=getGarageState().coins;
+ assert.equal(Object.entries(ACCESSORIES).flatMap(([slot,items])=>items.filter(i=>adEligible(slot,i.id))).length,16);
+ const item=ACCESSORIES.repair.find(i=>adEligible('repair',i.id));
+ unlockAfterAd('repair',item.id);unlockAfterAd('repair',item.id);
+ assert.equal(getGarageState().owned.repair.filter(id=>id===item.id).length,1);
+ assert.equal(getGarageState().equipped.repair,item.id);assert.equal(getGarageState().coins,before);
+ const last=ACCESSORIES.repair.at(-1).id;unlockAfterAd('repair',last);assert.equal(getGarageState().equipped.repair,item.id);
+});
+test('repair cooldown can be skipped but charge limit is retained',()=>{
+ require('../assets/scripts/data/garage.ts').unlockAfterAd('repair','nanogel');
+ const b=new Battle(1),p=b.player;p.health=1;
+ assert.equal(b.repairAfterAd(),false);assert(b.useSkill('repair'));p.health=1;
+ const uses=p.repairUsesRemaining;assert(uses>0);assert(!b.useSkill('repair'));assert(b.repairAfterAd());assert(p.health>1);assert.equal(p.repairUsesRemaining,uses-1);
+ p.health=1;p.repairUsesRemaining=0;assert(!b.repairAfterAd());
+});
+test('reachable supply gives one optional shield without removing free loot',()=>{
+ const b=new Battle(1),p=b.player;const item=b.pickups.find(i=>i.supply);assert(item);assert(b.navigator.isReachable(p,item));
+ item.x=p.x;item.y=p.y;item.type='health';p.health=1;b.tick(16,new Vec(),false);assert.equal(p.health,43);
+ assert(b.claimSupplyAfterAd());assert(p.shieldUntil>b.now);assert(!b.claimSupplyAfterAd());
+});
+test('revive cannot double the same settlement coins twice',()=>{
+ const b=new Battle(1),before=getGarageState().coins;b.coins=12;b.player.health=0;b.finish(false);
+ assert(b.doubleAfterAd());assert.equal(b.result.coins,24);assert(!b.doubleAfterAd());assert(b.reviveAfterAd());
+ b.coins+=3;b.finish(false);assert.equal(b.bonusCoins,3);assert(b.doubleAfterAd());assert.equal(getGarageState().coins,before+15);
+});
+const {InterstitialAd}=require('../assets/scripts/platform/InterstitialAd.ts');
+test('interstitial uses configured placement and releases only the current ad',()=>{
+ const ads=new InterstitialAd(), ids=[]; let close,error,shown=0,destroyed=0;
+ const game={createInterstitialAd({adUnitId}){
+  ids.push(adUnitId);
+  return {onClose(f){close=f},onError(f){error=f},show(){shown++},destroy(){destroyed++}};
+ }};
+ ads.show({TTMinis:{game}}); ads.show({tt:game});
+ assert.deepEqual(ids,['ad7722004355016968199']); assert.equal(shown,1);
+ const stale=close; close(); assert.equal(ads.busy,false);
+ ads.show({tt:game}); stale(); assert.equal(ads.busy,true); error();
+ assert.equal(shown,2); assert.equal(destroyed,2); assert.equal(ads.busy,false);
+});
+test('missing, throwing and rejected interstitial SDK calls do not block revive',()=>{
+ const ads=new InterstitialAd();
+ ads.show({}); assert.equal(ads.busy,false);
+ ads.show({tt:{createInterstitialAd(){throw Error('offline')}}}); assert.equal(ads.busy,false);
+ let reject;
+ ads.show({tt:{createInterstitialAd(){return {onClose(){},onError(){},show(){return {catch(f){reject=f}}}}}}});
+ reject(); assert.equal(ads.busy,false);
+});
+const {showRewardedReviveAd}=require('../assets/scripts/platform/RewardedAd.ts');
+test('rewarded revive only completes after explicit full ad playback',()=>{
+ let close,error,created=0,shown=0; const outcomes=[];
+ const api={canIUse:()=>true,createRewardedVideoAd({adUnitId}){assert.equal(adUnitId,'placement');created++;return {onClose(f){close=f},onError(f){error=f},offClose(){},offError(){},show(){shown++;return {catch(){}}}}}};
+ showRewardedReviveAd(()=>api,'placement',o=>outcomes.push(o));assert.equal(shown,1);assert.deepEqual(outcomes,[]);close({isEnded:false});close({isEnded:true});error();assert.deepEqual(outcomes,['incomplete']);
+ showRewardedReviveAd(()=>api,'placement',o=>outcomes.push(o));close({});assert.deepEqual(outcomes,['incomplete','incomplete']);
+ showRewardedReviveAd(()=>api,'placement',o=>outcomes.push(o));close({isEnded:true});close({isEnded:true});assert.deepEqual(outcomes,['incomplete','incomplete','completed']);assert.equal(created,3);
+});
+test('unavailable or failed rewarded ad cannot grant revive',()=>{
+ let outcomes=[]; showRewardedReviveAd(()=>undefined,'placement',o=>outcomes.push(o));showRewardedReviveAd(()=>({createRewardedVideoAd(){throw Error('offline')}}),'placement',o=>outcomes.push(o));
+ showRewardedReviveAd(()=>({createRewardedVideoAd(){return {onClose(){},onError(){},show(){throw Error('failed')}}}}),'placement',o=>outcomes.push(o));
+ showRewardedReviveAd(()=>({createRewardedVideoAd(){throw Error('must not create')}}),'',o=>outcomes.push(o));assert.deepEqual(outcomes,['unavailable','unavailable','unavailable','unavailable']);
+});
+test('completed revive restores combat without restarting or saving defeat',()=>{
+ const b=new Battle(2);b.player.health=0;b.player.active=false;b.tick(16,new Vec(),false);assert.equal(b.result.won,false);const now=b.now, enemies=b.remaining,score=b.score;
+ assert(b.reviveAfterAd());assert.equal(b.result,undefined);assert.equal(b.player.active,true);assert.equal(b.player.health,Math.ceil(b.player.maxHealth*.5));assert(b.player.isInvincible(now));assert.equal(b.remaining,enemies);assert.equal(b.score,score);b.tick(16,new Vec(),false);assert(b.now>now);assert.equal(b.reviveAfterAd(),false);
+});
+test('victory and active battle cannot be revived',()=>{const b=new Battle(1);assert(!b.reviveAfterAd());b.enemies.length=0;b.queue.length=0;b.remaining=0;b.tick(16,new Vec(),false);assert(b.result.won);assert(!b.reviveAfterAd());});
+const language = require('../assets/scripts/platform/Language.ts');
+test('device locale variants and English fallback', () => {
+    for (const code of ['id', 'id-ID', 'in_ID']) assert.equal(language.detectLanguage(code), 'id');
+    for (const code of ['pt', 'pt-BR', 'PT_pt']) assert.equal(language.detectLanguage(code), 'pt');
+    for (const code of ['fr', 'zh-CN', 'ind', '', undefined]) assert.equal(language.detectLanguage(code), 'en');
+});
+test('manual preference survives reload and Auto restores device detection', () => {
+    const api = { getSystemInfoSync: () => ({ language: 'id-ID' }) };
+    language.loadLanguage(api, 'en');
+    assert.equal(language.t('GARAGE'), 'GARASI');
+    language.loadLanguage(api, 'en', 'pt');
+    language.loadLanguage(api, 'en');
+    assert.equal(language.t('GARAGE'), 'GARAGEM');
+    language.loadLanguage(api, 'en', 'auto');
+    assert.equal(language.t('GARAGE'), 'GARASI');
+    language.loadLanguage({ getSystemInfoSync() { throw Error(); } }, 'pt-BR');
+    assert.equal(language.t('GARAGE'), 'GARAGEM');
+    language.loadLanguage(undefined, 'ja');
+    assert.equal(language.t('GARAGE'), 'GARAGE');
+});
+test('localized sectors and equipment preserve numeric stats', () => {
+    for (const locale of ['pt', 'id']) {
+        language.loadLanguage(undefined, locale);
+        for (const level of LEVELS) for (const word of level.name.split(' / ')) assert.notEqual(language.t(word), word);
+        for (const item of Object.values(ACCESSORIES).flat()) {
+            assert.notEqual(language.t(item.name), item.name);
+            assert.notEqual(language.t(item.description), item.description);
+            for (const perk of item.perks) {
+                const translated = language.perkText(perk);
+                assert.notEqual(translated, perk);
+                assert.deepEqual(translated.match(/[+\d.%-]+/g), perk.match(/[+\d.%-]+/g));
+            }
+        }
+    }
+    language.loadLanguage(undefined, 'en');
 });
 console.log(`\n${passed} migration checks passed.`);

@@ -12,7 +12,19 @@ if(!fs.existsSync(path.join(source,'game.js'))||!fs.existsSync(path.join(source,
 if(fs.lstatSync(source).isSymbolicLink())throw new Error('Build source must not be a symbolic link.');
 if(fs.existsSync(output)){
  if(fs.lstatSync(output).isSymbolicLink())throw new Error('Output must not be a symbolic link.');
- const backup=output+'.previous-'+Date.now();if(!backup.startsWith(buildRoot))throw new Error('Invalid backup path');fs.renameSync(output,backup);console.log('Previous export kept at '+backup);
+ const backup=output+'.previous-'+Date.now();if(!backup.startsWith(buildRoot))throw new Error('Invalid backup path');
+ try { fs.renameSync(output,backup); }
+ catch(error){
+  if(error.code!=='EBUSY')throw error;
+  // A Windows terminal can hold the directory open even after ttmg stops.
+  fs.cpSync(output,backup,{recursive:true,filter:file=>{
+   if(fs.lstatSync(file).isSymbolicLink())throw new Error('Symbolic links are not allowed in a game package');
+   const relative=path.relative(output,file);
+   if(relative&&!fs.existsSync(path.join(source,relative)))throw new Error('Close ttmg and leave the export directory before rebuilding: stale file '+relative);
+   return true;
+  }});
+ }
+ console.log('Previous export kept at '+backup);
 }
 fs.cpSync(source,output,{recursive:true,filter:file=>{if(fs.lstatSync(file).isSymbolicLink())throw new Error('Symbolic links are not allowed in a game package');return !file.endsWith('.map')&&!['.DS_Store','project.private.config.json'].includes(path.basename(file));}});
 const gameConfig=readJson(path.join(output,'game.json'));gameConfig.deviceOrientation='portrait';
